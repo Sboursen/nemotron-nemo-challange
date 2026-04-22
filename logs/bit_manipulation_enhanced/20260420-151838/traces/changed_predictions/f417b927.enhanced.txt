@@ -1,0 +1,61 @@
+Enhanced bit-manipulation solver
+I will put my final answer inside \boxed{}.
+
+Base selected
+0 XOR-NOT12
+1 XOR-NOT23
+2 XOR-NOT34
+3 XOR-NOT45
+4 XOR-NOT56
+5 default 1
+6 OR-NOT17
+7 OR-NOT20
+
+Default slots in base vector: 1
+
+Prior-guided view pool
+ID score=0
+ROTL1 score=2
+ROTR7 score=2
+SHL2 score=2
+SHR7 score=2
+ROTL2 score=1
+ROTL5 score=1
+ROTR3 score=1
+ROTR6 score=1
+SHL1 score=1
+SHL3 score=1
+SHL4 score=1
+SHL5 score=1
+ROTR1 score=0
+SHR1 score=0
+ROTR2 score=0
+SHR2 score=0
+ROTL3 score=0
+SHR3 score=1
+ROTL4 score=0
+ROTR4 score=0
+SHR4 score=0
+ROTR5 score=0
+SHR5 score=0
+ROTL6 score=0
+SHL6 score=1
+SHR6 score=0
+ROTL7 score=0
+SHL7 score=1
+
+Default replacements
+5 AND(ID, ROTL3)
+
+Applying to 00011010
+0 1
+1 0
+2 1
+3 0
+4 0
+5 0
+6 1
+7 1
+
+I will now return the answer in \boxed{}
+The answer in \boxed{-} is \boxed{10100011}

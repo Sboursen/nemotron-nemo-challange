@@ -1,0 +1,49 @@
+Enhanced bit-manipulation solver
+I will put my final answer inside \boxed{}.
+
+Base selected
+0 AND26
+1 AND37
+2 AND40
+3 AND51
+4 AND62
+5 default 1
+6 AND14
+7 AND25
+
+Default slots in base vector: 1
+
+Prior-guided view pool
+ID score=0
+SHL2 score=2
+SHL3 score=2
+SHL5 score=2
+SHL6 score=2
+ROTL2 score=0
+ROTR2 score=0
+SHR2 score=0
+ROTL3 score=0
+ROTR3 score=0
+SHR3 score=0
+ROTL5 score=0
+ROTR5 score=0
+SHR5 score=0
+ROTL6 score=0
+ROTR6 score=0
+SHR6 score=0
+
+Chosen global formula
+MAJ(ROTR2, SHL2, SHR5)
+
+Applying to 01100000
+0 0
+1 0
+2 0
+3 0
+4 0
+5 0
+6 0
+7 0
+
+I will now return the answer in \boxed{}
+The answer in \boxed{-} is \boxed{00000000}

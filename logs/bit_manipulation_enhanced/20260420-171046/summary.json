@@ -1,0 +1,74 @@
+{
+  "base_accuracy": 0.8514357053682896,
+  "base_correct": 1364,
+  "defaults_summary": [
+    {
+      "base_accuracy": 0.945375091041515,
+      "base_correct": 1298,
+      "defaults": 0,
+      "enhanced_accuracy": 0.945375091041515,
+      "enhanced_correct": 1298,
+      "total": 1373
+    },
+    {
+      "base_accuracy": 0.5113636363636364,
+      "base_correct": 45,
+      "defaults": 1,
+      "enhanced_accuracy": 0.6590909090909091,
+      "enhanced_correct": 58,
+      "total": 88
+    },
+    {
+      "base_accuracy": 0.20689655172413793,
+      "base_correct": 12,
+      "defaults": 2,
+      "enhanced_accuracy": 0.4482758620689655,
+      "enhanced_correct": 26,
+      "total": 58
+    },
+    {
+      "base_accuracy": 0.15384615384615385,
+      "base_correct": 6,
+      "defaults": 3,
+      "enhanced_accuracy": 0.358974358974359,
+      "enhanced_correct": 14,
+      "total": 39
+    },
+    {
+      "base_accuracy": 0.038461538461538464,
+      "base_correct": 1,
+      "defaults": 4,
+      "enhanced_accuracy": 0.19230769230769232,
+      "enhanced_correct": 5,
+      "total": 26
+    },
+    {
+      "base_accuracy": 0.08333333333333333,
+      "base_correct": 1,
+      "defaults": 5,
+      "enhanced_accuracy": 0.08333333333333333,
+      "enhanced_correct": 1,
+      "total": 12
+    },
+    {
+      "base_accuracy": 0.16666666666666666,
+      "base_correct": 1,
+      "defaults": 6,
+      "enhanced_accuracy": 0.6666666666666666,
+      "enhanced_correct": 4,
+      "total": 6
+    }
+  ],
+  "delta_correct": 42,
+  "enhanced_accuracy": 0.8776529338327091,
+  "enhanced_correct": 1406,
+  "improved_count": 42,
+  "mode_counts": {
+    "base_no_default": 1373,
+    "base_with_defaults": 166,
+    "global_formula": 63
+  },
+  "regressed_count": 0,
+  "run_dir": "logs/bit_manipulation_enhanced/20260420-171046",
+  "total": 1602
+}

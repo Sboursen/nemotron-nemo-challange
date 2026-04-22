@@ -1,0 +1,45 @@
+Enhanced bit-manipulation solver
+I will put my final answer inside \boxed{}.
+
+Base selected
+0 AND-NOT63
+1 AND-NOT74
+2 AND-NOT05
+3 default 1
+4 default 1
+5 I3
+6 I4
+7 I5
+
+Default slots in base vector: 2
+
+Prior-guided view pool
+ID score=0
+SHR2 score=8
+ROTL6 score=6
+ROTR2 score=6
+SHR3 score=2
+SHR6 score=2
+ROTL2 score=0
+SHL2 score=0
+ROTL3 score=0
+ROTR3 score=0
+SHL3 score=0
+ROTR6 score=0
+SHL6 score=0
+
+Chosen global formula
+CH(SHL3, SHR3, ROTR2)
+
+Applying to 01110011
+0 0
+1 1
+2 0
+3 0
+4 1
+5 1
+6 0
+7 0
+
+I will now return the answer in \boxed{}
+The answer in \boxed{-} is \boxed{01001100}
