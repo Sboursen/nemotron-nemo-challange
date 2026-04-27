@@ -10,11 +10,21 @@ from .solver import ProceduralResult, reasoning_bit_manipulation_procedural
 from .solver import solve_bit_manipulation_procedural
 from .solver_next import reasoning_bit_manipulation_procedural_next
 from .solver_next import solve_bit_manipulation_procedural_next
+from .solver_next_v2 import reasoning_bit_manipulation_procedural_next_v2
+from .solver_next_v2 import solve_bit_manipulation_procedural_next_v2
+from .solver_next_v3 import reasoning_bit_manipulation_procedural_next_v3
+from .solver_next_v3 import solve_bit_manipulation_procedural_next_v3
+from .solver_next_v3 import solve_bit_manipulation_procedural_next_v3_batch
 
 __all__ = [
     "ProceduralResult",
     "reasoning_bit_manipulation_procedural",
     "reasoning_bit_manipulation_procedural_next",
+    "reasoning_bit_manipulation_procedural_next_v2",
+    "reasoning_bit_manipulation_procedural_next_v3",
     "solve_bit_manipulation_procedural",
     "solve_bit_manipulation_procedural_next",
+    "solve_bit_manipulation_procedural_next_v2",
+    "solve_bit_manipulation_procedural_next_v3",
+    "solve_bit_manipulation_procedural_next_v3_batch",
 ]
