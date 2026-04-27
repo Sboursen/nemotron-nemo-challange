@@ -20,6 +20,7 @@ class GenerationConfig:
     val_ratio: float = 0.1
     test_ratio: float = 0.1
     include_hardness: bool = True
+    max_problem_attempts: int = 256
 
     def sample_depth(self, rng: random.Random) -> int:
         return rng.randint(self.min_depth, self.max_depth)

@@ -33,3 +33,4 @@ logs/
 resoning/
 problems/
 artifacts/
+.tmp/

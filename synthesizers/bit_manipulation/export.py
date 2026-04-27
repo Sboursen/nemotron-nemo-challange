@@ -27,7 +27,7 @@ def trust_bucket(h: HardnessReport | None) -> str:
         return "unknown"
     if h.ambiguous_bits_count == 0:
         return "trusted"
-    if h.ambiguous_bits_count <= 2 and h.earlier_stage_bits_count == 0:
+    if h.ambiguous_bits_count <= 2 and h.earlier_stage_bits_count <= 1:
         return "weakly_trusted"
     return "untrusted"
 
@@ -60,6 +60,7 @@ def export_run(
     problems: list[SyntheticProblem],
     hardness: list[HardnessReport],
     raw_hardness: dict[str, dict[str, object]],
+    sampling_stats: dict[str, int],
     seed: int,
     val_ratio: float,
     test_ratio: float,
@@ -117,9 +118,11 @@ def export_run(
         metadata_rows.append(
             {
                 "id": problem.id,
+                "problem_hash": problem.problem_hash,
                 "split": split,
                 "rule_id": problem.rule_id,
                 "depth": problem.depth,
+                "sampled_depth": problem.sampled_depth,
                 "n_examples": problem.n_examples,
                 "trust_bucket": bucket,
                 "first_correct_problem_cost": None
@@ -145,7 +148,11 @@ def export_run(
         "split_counts": {k: len(v) for k, v in dataset_rows.items()},
         "trust_bucket_counts": dict(sorted(bucket_counts.items())),
         "depth_counts": _count_int(problem.depth for problem in problems),
+        "sampled_depth_counts": _count_int(
+            problem.sampled_depth for problem in problems
+        ),
         "n_examples_counts": _count_int(problem.n_examples for problem in problems),
+        "sampling_stats": dict(sorted(sampling_stats.items())),
     }
     write_json(run_dir / "summary.json", summary)
     return summary

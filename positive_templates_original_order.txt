@@ -1,0 +1,58 @@
+rank	template	arity	ops	positive_count	shared
+01	C0	0	0	1398	yes
+02	C1	0	0	412	yes
+03	A	1	0	5152	yes
+04	NOT(A)	1	1	554	yes
+05	AND(A, B)	2	1	1397	yes
+06	XOR(A, B)	2	1	1011	yes
+07	OR(A, B)	2	1	871	yes
+08	NOT(XOR(A, B))	2	2	771	yes
+09	OR(A, NOT(B))	2	2	281	yes
+10	AND(A, NOT(B))	2	2	239	yes
+11	NOT(AND(A, B))	2	2	191	yes
+12	NOT(OR(A, B))	2	2	44	yes
+13	OR(A, AND(B, C))	3	2	103	yes
+14	AND(A, OR(B, C))	3	2	90	yes
+15	AND(A, XOR(B, C))	3	2	70	yes
+16	OR(A, XOR(B, C))	3	2	42	yes
+17	XOR(A, AND(B, C))	3	2	34	yes
+18	AND(A, AND(B, C))	3	2	22	yes
+19	OR(A, OR(B, C))	3	2	18	yes
+20	XOR(A, OR(B, C))	3	2	15	yes
+21	XOR(A, XOR(B, C))	3	2	6	yes
+22	OR(A, NOT(XOR(B, C)))	3	3	10	no
+23	AND(OR(A, B), XOR(A, C))	3	3	4	no
+24	AND(OR(A, B), XOR(C, B))	3	3	2	no
+25	OR(A, NOT(OR(B, C)))	3	3	2	no
+26	AND(A, NOT(OR(B, C)))	3	3	1	no
+27	AND(A, OR(B, NOT(C)))	3	3	1	no
+28	AND(NOT(A), OR(B, C))	3	3	1	no
+29	AND(NOT(A), XOR(B, C))	3	3	1	no
+30	AND(OR(A, B), XOR(B, C))	3	3	1	no
+31	OR(AND(A, B), XOR(A, C))	3	3	1	no
+32	OR(AND(A, B), XOR(B, C))	3	3	1	no
+33	XOR(A, AND(B, XOR(A, C)))	3	3	1	no
+34	XOR(AND(A, B), XOR(C, B))	3	3	1	no
+35	NOT(XOR(A, XOR(B, C)))	3	3	13	yes
+36	NOT(AND(A, XOR(B, C)))	3	3	10	yes
+37	NOT(AND(A, OR(B, C)))	3	3	5	yes
+38	NOT(XOR(A, OR(B, C)))	3	3	5	yes
+39	NOT(XOR(A, AND(B, C)))	3	3	4	yes
+40	OR(NOT(A), XOR(B, C))	3	3	3	yes
+41	OR(A, AND(B, NOT(C)))	3	3	2	yes
+42	NOT(OR(A, AND(B, C)))	3	3	1	yes
+43	NOT(OR(A, XOR(B, C)))	3	3	1	yes
+44	AND(OR(A, B), OR(C, D))	4	3	6	no
+45	AND(A, OR(B, AND(C, D)))	4	3	1	no
+46	AND(A, XOR(B, XOR(C, D)))	4	3	1	no
+47	OR(A, XOR(B, XOR(C, D)))	4	3	1	no
+48	XOR(A, OR(B, XOR(C, D)))	4	3	1	no
+49	XOR(AND(A, B), XOR(C, D))	4	3	1	no
+50	AND(OR(A, B), XOR(C, D))	4	3	3	yes
+51	OR(A, AND(B, XOR(C, D)))	4	3	3	yes
+52	OR(AND(A, B), OR(C, D))	4	3	2	yes
+53	OR(AND(A, B), XOR(C, D))	4	3	1	yes
+54	XOR(A, AND(B, XOR(C, D)))	4	3	1	yes
+55	XOR(AND(A, B), OR(C, D))	4	3	1	yes
+56	NOT(AND(OR(A, B), XOR(C, D)))	4	4	1	no
+57	NOT(XOR(AND(A, B), OR(C, D)))	4	4	1	no

@@ -8,9 +8,14 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from synthesizers.bit_manipulation.bit_reduce import reduced_bit_formulas
+from synthesizers.bit_manipulation.byte_simplify import simplify_byte
 from synthesizers.bit_manipulation.byte_eval import full_output_table
 from synthesizers.bit_manipulation.config import GenerationConfig
-from synthesizers.bit_manipulation.dsl import sample_rule_expr
+from synthesizers.bit_manipulation.dsl import (
+    ByteExpr,
+    expr_display as byte_expr_display,
+    sample_rule_expr,
+)
 from synthesizers.bit_manipulation.rule_bank import build_rule_bank
 from synthesizers.bit_manipulation.semantics import eval_bit_expr
 from synthesizers.bit_manipulation.simplify import BitExpr, expr_display
@@ -96,3 +101,15 @@ def test_rule_bank_exports_primitive_only_strings() -> None:
                     continue
                 assert token in {"NOT", "AND", "OR", "XOR"}
                 assert token not in forbidden
+
+
+def test_byte_simplifier_collapses_obvious_redundant_rules() -> None:
+    expr = ByteExpr(
+        op="XOR",
+        args=(
+            ByteExpr(op="AND", args=(ByteExpr(op="I"), ByteExpr(op="I"))),
+            ByteExpr(op="SHL", args=(ByteExpr(op="I"),), k=2),
+        ),
+    )
+    simplified = simplify_byte(expr)
+    assert byte_expr_display(simplified) == "XOR(I, SHL2(I))"

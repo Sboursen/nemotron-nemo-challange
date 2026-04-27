@@ -19,7 +19,9 @@ class ExampleRow:
 class RuleBundle:
     rule_id: str
     depth: int
+    sampled_depth: int
     byte_formula: str
+    sampled_byte_formula: str
     byte_signature: str
     bit_formulas: tuple[str, ...]
     bit_signatures: tuple[str, ...]
@@ -29,7 +31,9 @@ class RuleBundle:
         return {
             "rule_id": self.rule_id,
             "depth": self.depth,
+            "sampled_depth": self.sampled_depth,
             "byte_formula": self.byte_formula,
+            "sampled_byte_formula": self.sampled_byte_formula,
             "byte_signature": self.byte_signature,
             "bit_formulas": list(self.bit_formulas),
             "bit_signatures": list(self.bit_signatures),
@@ -40,8 +44,10 @@ class RuleBundle:
 @dataclass(frozen=True)
 class SyntheticProblem:
     id: str
+    problem_hash: str
     rule_id: str
     depth: int
+    sampled_depth: int
     prompt: str
     question: str
     answer: str
@@ -51,8 +57,10 @@ class SyntheticProblem:
     def to_payload(self) -> dict[str, object]:
         return {
             "id": self.id,
+            "problem_hash": self.problem_hash,
             "rule_id": self.rule_id,
             "depth": self.depth,
+            "sampled_depth": self.sampled_depth,
             "prompt": self.prompt,
             "question": self.question,
             "answer": self.answer,

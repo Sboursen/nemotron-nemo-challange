@@ -35,6 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-cost", type=int, default=4)
     parser.add_argument("--val-ratio", type=float, default=0.1)
     parser.add_argument("--test-ratio", type=float, default=0.1)
+    parser.add_argument("--max-problem-attempts", type=int, default=256)
     parser.add_argument("--skip-hardness", action="store_true")
     return parser.parse_args()
 
@@ -62,11 +63,12 @@ def main() -> None:
         val_ratio=args.val_ratio,
         test_ratio=args.test_ratio,
         include_hardness=not args.skip_hardness,
+        max_problem_attempts=args.max_problem_attempts,
     )
     write_json(run_dir / "config.json", _config_payload(config))
 
     bundles = build_rule_bank(config)
-    problems = sample_problems(bundles, config)
+    problems, sampling_stats = sample_problems(bundles, config)
 
     if config.include_hardness:
         hardness, raw_hardness = gauge_many(problems, config.max_cost)
@@ -80,6 +82,7 @@ def main() -> None:
         problems=problems,
         hardness=hardness,
         raw_hardness=raw_hardness,
+        sampling_stats=sampling_stats,
         seed=config.seed,
         val_ratio=config.val_ratio,
         test_ratio=config.test_ratio,
@@ -100,6 +103,7 @@ def _config_payload(config: GenerationConfig) -> dict[str, object]:
         "val_ratio": config.val_ratio,
         "test_ratio": config.test_ratio,
         "include_hardness": config.include_hardness,
+        "max_problem_attempts": config.max_problem_attempts,
     }
 
 

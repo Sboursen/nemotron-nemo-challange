@@ -33,7 +33,7 @@ Reduced bit formulas are constrained to:
 - atoms: `I0..I7`, `C0`, `C1`
 - ops: `NOT`, `AND`, `OR`, `XOR`
 
-Byte rules may use richer byte transforms (`ROTL`, `SHL`, `SHR`, etc.), but reduced labels are projected into the primitive DSL.
+Byte rules may use richer byte transforms (`ROTL`, `SHL`, `SHR`) and ternary operations (`MAJ`, `CH`), but reduced labels are projected into the primitive DSL.
 
 Why: keep label space compact and compatible with our ambiguity analysis tooling.
 
@@ -43,6 +43,14 @@ Why: keep label space compact and compatible with our ambiguity analysis tooling
 - Bit formulas store their own 256-input bit signatures.
 
 Why: ensures semantic uniqueness instead of relying on surface syntax.
+
+### 4b) Simplify sampled byte rules before keeping them
+
+- Raw sampled byte ASTs are simplified before being kept as rule bundles.
+- We keep the simplified `byte_formula` as the canonical rule view and also store the original sampled formula separately.
+- Rules that collapse all the way to effective depth `0` are rejected.
+
+Why: many sampled expressions look complex but reduce to trivial identities or constants. We want stored rule complexity to reflect the effective rule, not the accidental sampled syntax.
 
 ### 5) Prompt realism from observed distribution
 
@@ -55,11 +63,25 @@ Why: ensures semantic uniqueness instead of relying on surface syntax.
 
 Why: synthetic prompts better match real prompt shape and context length.
 
+### 5b) Deduplicate problems by exact normalized problem hash
+
+- Each problem gets a normalized hash over `(examples, query, gold answer)`.
+- The generator resamples if that hash duplicates an already generated synthetic problem.
+- The same hash is also checked against real `bit_manipulation` competition train problems to avoid exact overlap.
+
+Why: this prevents silent repetition inside the synthetic corpus and avoids leaking exact real problems into synthetic splits.
+
 ### 6) Hardness metadata as optional annotation
 
 - If enabled, each synthetic problem is analyzed by the copied early-stop investigator entrypoint.
 - We store ambiguity fields (`ambiguous_bits_count`, same-stage, earlier-stage, density/level).
 - We map these into trust buckets (`trusted`, `weakly_trusted`, `untrusted`, `unknown`).
+
+Current trust policy:
+
+- `trusted`: `ambiguous_bits_count == 0`
+- `weakly_trusted`: `ambiguous_bits_count <= 2` and `earlier_stage_bits_count <= 1`
+- `untrusted`: all remaining cases
 
 Why: helps curriculum and data policy without contaminating labels.
 
@@ -72,7 +94,8 @@ Why: helps curriculum and data policy without contaminating labels.
 - `simplify.py`: primitive formula canonicalization/simplification
 - `semantics.py`: 256-domain signatures for byte/bit semantics
 - `rule_bank.py`: semantic dedupe + rule bundle creation
-- `problem_sampler.py`: prompt/example sampling per rule
+- `problem_sampler.py`: prompt/example sampling per rule + problem-hash dedupe
+- `dedupe.py`: normalized problem hashing and real-competition overlap loading
 - `hardness.py`: optional ambiguity gauge using investigator
 - `export.py`: JSON/JSONL writing, trust buckets, split by rule id
 - `generate.py`: end-to-end orchestration CLI
@@ -87,6 +110,7 @@ Each run writes under `synthesizers/bit_manipulation/artifacts/<run_id>/`:
 
 - `config.json`
 - `summary.json`
+- includes `sampling_stats` and both effective `depth_counts` and `sampled_depth_counts`
 - `rules/rule_bundles.jsonl`
 - `problems/problems.jsonl`
 - `datasets/train.jsonl`

@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from synthesizers.bit_manipulation.config import GenerationConfig
+from synthesizers.bit_manipulation.dedupe import problem_hash
 from synthesizers.bit_manipulation.export import export_run
 from synthesizers.bit_manipulation.hardness import gauge_many
 from synthesizers.bit_manipulation.problem_sampler import sample_problems
@@ -26,7 +27,7 @@ def _run_pipeline(
     config: GenerationConfig,
 ) -> dict[str, object]:
     bundles = build_rule_bank(config)
-    problems = sample_problems(bundles, config)
+    problems, sampling_stats = sample_problems(bundles, config)
     if config.include_hardness:
         hardness, raw_hardness = gauge_many(problems, config.max_cost)
     else:
@@ -37,6 +38,7 @@ def _run_pipeline(
         problems=problems,
         hardness=hardness,
         raw_hardness=raw_hardness,
+        sampling_stats=sampling_stats,
         seed=config.seed,
         val_ratio=config.val_ratio,
         test_ratio=config.test_ratio,
@@ -67,6 +69,7 @@ def test_depth4_pipeline_smoke_without_hardness(tmp_path: Path) -> None:
     depth_keys = {int(k) for k in summary["depth_counts"].keys()}
     assert min(depth_keys) >= 1
     assert max(depth_keys) <= 4
+    assert "sampling_stats" in summary
 
 
 def test_rule_split_has_no_leakage(tmp_path: Path) -> None:
@@ -155,3 +158,41 @@ def test_hardness_schema_smoke(tmp_path: Path) -> None:
         assert 0 <= same_stage <= ambiguous
         assert 0 <= earlier_stage <= ambiguous
         assert abs(density - (ambiguous / 8.0)) < 1e-9
+
+
+def test_rule_bank_exposes_effective_and_sampled_formula_fields() -> None:
+    config = GenerationConfig(
+        seed=505,
+        num_rules=8,
+        problems_per_rule=1,
+        min_depth=2,
+        max_depth=2,
+        include_hardness=False,
+    )
+    bundles = build_rule_bank(config)
+    for bundle in bundles:
+        assert bundle.byte_formula
+        assert bundle.sampled_byte_formula
+        assert bundle.sampled_depth >= bundle.depth
+
+
+def test_problem_hashes_are_unique_in_sampled_set(tmp_path: Path) -> None:
+    config = GenerationConfig(
+        seed=606,
+        num_rules=10,
+        problems_per_rule=3,
+        min_depth=1,
+        max_depth=2,
+        include_hardness=False,
+    )
+    bundles = build_rule_bank(config)
+    problems, sampling_stats = sample_problems(bundles, config)
+
+    hashes = [problem.problem_hash for problem in problems]
+    assert len(hashes) == len(set(hashes))
+    recomputed = [
+        problem_hash(problem.examples, problem.question, problem.answer)
+        for problem in problems
+    ]
+    assert hashes == recomputed
+    assert sampling_stats["problem_sampling_attempts"] >= len(problems)
