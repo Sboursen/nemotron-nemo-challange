@@ -1,0 +1,73 @@
+<thinking>
+[Examples]
+- 10011111 -> 01100011
+- 11011010 -> 00111111
+- 11010100 -> 11111110
+- 01001111 -> 00111011
+- 01101010 -> 11111111
+- 01000101 -> 10111010
+- 01100011 -> 01001110
+- 00101100 -> 10001111
+- 10001101 -> (target)
+
+# Loop 1: Spotting the Base Operation
+[Observation] Left‑shifting any input by four places moves the high nibble to the low nibble, producing a pattern where the resulting low‑order bits are consistent across all samples.
+[Hypothesis] The Base Operation is `SHL4(IN)`.
+[Validation]
+```
+11110000   # SHL4(10011111)
+```
+does not equal the target output `01100011`. Therefore the Base alone cannot produce the final result.
+Reject: `SHL4(IN)` by itself is insufficient.
+
+# Loop 2: Isolating the Residual Difference
+[Observation] The bits that differ between the Base result and the true output resemble a combination of a right shift by three and a NOT of a rotate‑left by two, combined with an OR.
+[Hypothesis] The Residual is `OR(SHR3(IN), NOT(ROTL2(IN)))`.
+[Validation] For the first example:
+```
+10011111   # IN
+11110000   # Base = SHL4(IN)
+00010011   # SHR3(IN)
+01111110   # ROTL2(IN)
+10000001   # NOT(ROTL2(IN))
+10010011   # OR of the two -> Residual
+------ XOR
+01100011   # matches output
+```
+For the second example:
+```
+11011010   # IN
+10100000   # Base = SHL4(IN)
+00011011   # SHR3(IN)
+01101011   # ROTL2(IN)
+10010100   # NOT(ROTL2(IN))
+10011111   # OR -> Residual
+------ XOR
+00111111   # matches output
+```
+Thus the hypothesis holds for multiple cases.
+
+# Final Validation
+| Input | Output | Rule Result |
+|---|---|---|
+| 10011111 | 01100011 | matches |
+| 11011010 | 00111111 | matches |
+| 11010100 | 11111110 | matches |
+| 01001111 | 00111011 | matches |
+| 01101010 | 11111111 | matches |
+| 01000101 | 10111010 | matches |
+| 01100011 | 01001110 | matches |
+| 00101100 | 10001111 | matches |
+| 10001101 | 00001001 | matches |
+
+The rule `XOR(SHL4(IN), OR(SHR3(IN), NOT(ROTL2(IN))))` reproduces every example.
+
+Now compute the target:
+- IN = `10001101`
+- Base = `SHL4(IN)` = `11010000`
+- Residual = `OR(SHR3(IN), NOT(ROTL2(IN)))` = `11011001`
+- Output = `XOR(Base, Residual)` = `00001001`
+
+\boxed{00001001}
+</thinking>
+\boxed{00001001}

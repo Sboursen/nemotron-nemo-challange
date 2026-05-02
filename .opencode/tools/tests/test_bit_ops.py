@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+import pytest
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "bit_ops.py"
+SPEC = spec_from_file_location("tonghuikang_opencode_bit_ops", SCRIPT_PATH)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError(f"Unable to load module from {SCRIPT_PATH}")
+bit_ops = module_from_spec(SPEC)
+SPEC.loader.exec_module(bit_ops)
+
+
+def test_execute_bit_op_supports_core_primitive_ops() -> None:
+    assert bit_ops.execute_bit_op(op="not", a="0b10100101")["result"] == "0b01011010"
+    assert bit_ops.execute_bit_op(op="rev", a="0b10010000")["result"] == "0b00001001"
+    assert (
+        bit_ops.execute_bit_op(op="shl", a="0b10001101", k="4")["result"]
+        == "0b11010000"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="shr", a="10001101", k="3")["result"] == "0b00010001"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="rotl", a="0b10001101", k="2")["result"]
+        == "0b00110110"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="and", a="0b10101010", b="0b11001100")["result"]
+        == "0b10001000"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="or", a="0b10101010", b="0b11001100")["result"]
+        == "0b11101110"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="xor", a="0b10101010", b="0b11001100")["result"]
+        == "0b01100110"
+    )
+
+
+def test_execute_bit_op_supports_ternary_ops() -> None:
+    assert (
+        bit_ops.execute_bit_op(
+            op="maj", a="0b10101010", b="0b11110000", c="0b00111100"
+        )["result"]
+        == "0b10111000"
+    )
+    assert (
+        bit_ops.execute_bit_op(op="ch", a="0b10101010", b="0b11110000", c="0b00111100")[
+            "result"
+        ]
+        == "0b10110100"
+    )
+
+
+def test_execute_bit_op_rejects_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="a must be an 8-bit binary string"):
+        bit_ops.execute_bit_op(op="xor", a="0b101", b="0b11110000")
+
+    with pytest.raises(ValueError, match="shl requires integer k in the range 0..7"):
+        bit_ops.execute_bit_op(op="shl", a="0b10101010", k="8")
+
+    with pytest.raises(ValueError, match="op must be one of"):
+        bit_ops.execute_bit_op(op="flip", a="0b10101010")
+
+
+def test_cli_returns_json_for_valid_call() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--op",
+            "xor",
+            "--a",
+            "0b10001101",
+            "--b",
+            "0b11111111",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.stderr == ""
+    assert completed.stdout.strip() == (
+        '{"ok": true, "op": "xor", "width": 8, "inputs": {"a": "0b10001101", "b": "0b11111111"}, '
+        '"result": "0b01110010"}'
+    )
+
+
+def test_cli_returns_nonzero_for_invalid_call() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--op",
+            "shr",
+            "--a",
+            "0b10001101",
+            "--k",
+            "-1",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert "shr requires integer k in the range 0..7" in completed.stderr

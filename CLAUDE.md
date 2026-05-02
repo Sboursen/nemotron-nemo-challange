@@ -1,5 +1,3 @@
-For changes involving html files, please use MCP pupeeteer to test.
-
 Package Management
 - ONLY use uv, NEVER pip
 - Installation: uv add package
@@ -13,5 +11,3 @@ Formatting
 - Fix: uv run --frozen ruff check *.py --fix
 - Sort imports: uv run --frozen ruff check --select I *.py --fix
 - Type checking: uv run --frozen mypy *.py
-
-To start the server, do `./serve.sh`

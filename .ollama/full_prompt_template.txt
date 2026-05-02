@@ -1,0 +1,12 @@
+{{SYSTEM_PROMPT}}
+
+## Problem
+There are {{EXAMPLE_COUNT}} examples of the unknown 8-bit transformation:
+{{EXAMPLES_BLOCK}}
+Target_IN = {{TARGET_INPUT}}
+
+## Operations
+The transformation uses these exact operations (unordered, no nesting info):
+{{V7_VOCABULARY}}
+
+Discover the correct formula using those operations, validate it on all {{EXAMPLE_COUNT}} examples, then compute the target output with `bit_ops`.

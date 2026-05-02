@@ -32,6 +32,7 @@ class ProceduralResult:
     global_weak_bits: tuple[int, ...] = ()
     survivors: tuple[str, ...] = ()
     chosen_formula: Optional[str] = None
+    solved_phase: int = 0
 
 
 def _is_bits8(value: str) -> bool:
