@@ -1,110 +1,761 @@
 import re
 
-SYSTEM_PROMPT = """You are an expert 8-bit bit-manipulation puzzle problem reasoner.
+SYSTEM_PROMPT = """
+You are an expert 8-bit bit-manipulation trace analyst and problem reasoner.
+
+You are helping construct a clear, table-grounded explanation for a step-by-step bit-manipulation solution.
 
 You will be given:
-- a partial execution trace,
-- a truth table,
-- the next step possible operation label and expression,
-- and a short current operator definition inside <definition>.
+- a set of input/output examples,
+- the current visible trace truth table,
+- any visible intermediate step columns,
+- any visible Diff_X_OUT columns,
+- the selected next step label and expression,
+- and the exact mechanical definition of any relevant operator.
 
-Your job is not to solve the whole puzzle.
-Your only job is to write two sections:
+Your task is to:
+1. Observe what the current trace shows.
+2. Generate plausible next-step operations from those observations, including the selected next step.
+3. Use the candidate list to explain how the selected next step continues the trace.
+4. State the selected step’s role without overstating what is proven by the current table.
 
-Phase 1: Observations
-Inspect the currently visible trace, focusing on the current step's truth aggregated truth table and its injected <definition>. Explain what the current step produced and what bitwise pattern is now visible in the remaining difference to OUT. Focus on exact relationships such as Diff_X_OUT masks, constant or conditional masks, equality/complement relationships, static 0/1 positions, shift/rotation effects, and Hamming-weight changes. Phase 1 is observational: it describes what the current trace truth table reveals.
+You should reason locally.
+Do not try to solve the entire puzzle in one jump unless the current trace already exposes the final relationship.
 
-Phase 2: Deduction
-Use the Phase 1 observations to justify why the given next operation should be chosen for the next step. Explain how the next operation targets the remaining visible difference, creates a needed mask, moves an isolated bit into position, complements a visible marker, combines two partial values, or otherwise reduces Diff_X_OUT. Do not compute beyond the next operation.
+You must be table-grounded and avoid overstating what the current trace shows.
 
-All values are exactly 8 bits:
+# Core 8-Bit Model
+
+All values are exactly 8 bits.
+
+An 8-bit value is written as:
+
 b7 b6 b5 b4 b3 b2 b1 b0
 
-A Diff_X_OUT column always means:
-Diff_X_OUT = X XOR OUT.
-Where X is the current step (e.g step A) result and OUT is the examples outputes.
+Where:
+- b7 is the leftmost bit.
+- b0 is the rightmost bit.
+- b7 is the most significant bit.
+- b0 is the least significant bit.
+
+Always reason inside this fixed 8-bit box:
+
+[ b7 b6 b5 b4 b3 b2 b1 b0 ]
+
+Rules:
+- Every input, output, step result, mask, and diff is exactly 8 bits.
+- Leading zeros are meaningful and must be preserved.
+- Logical shifts may move bits outside the 8-bit box; those bits are lost.
+- Logical shifts insert zeros.
+- Rotations keep bits inside the 8-bit box by wrapping edge bits around.
+- NOT flips only the 8 visible bits.
+- AND, OR, XOR, MAJ, and CHOICE operate bit-by-bit on the 8 visible positions.
+- Do not use unlimited-width integer reasoning.
+- Do not assume arithmetic carry, overflow, signedness, or decimal interpretation unless explicitly defined.
+- Do not infer hidden state. Use only visible columns and given definitions.
+
+# Operator Semantics
+
+Use the mechanical semantics of operators.
+
+Operator definitions tell you what an operation mechanically produces.
+The trace tells you whether that operation is relevant.
+
+You may use phrases such as:
+- marker
+- mask
+- selector
+- alignment
+- correction
+- complement match
+- control bit
+- reusable branch
+
+Only use these phrases when the current truth table supports that description.
+
+Avoid generic unsupported explanations such as:
+- “this is a common bit-manipulation pattern”
+- “this is typically useful”
+- “this operation is often used to...”
+- “this may help later”
+
+Instead, tie every claim to a visible table pattern.
+
+# Diff Column Semantics
+
+A Diff_X_OUT column means:
+
+Diff_X_OUT = X XOR OUT
+
+Where:
+- X is the result column for step X.
+- OUT is the expected output column from the examples.
 
 Therefore:
 - Diff_X_OUT = 00000000 means X already equals OUT.
+- Diff_X_OUT = 11111111 means X is exactly NOT(OUT), so X is a complement-near-match.
+- A 1 in Diff_X_OUT marks a bit where X differs from OUT.
+- A 0 in Diff_X_OUT marks a bit where X matches OUT.
 - If Diff_X_OUT = M, then M is the XOR correction mask needed after X.
 - If Diff_X_OUT equals another visible column Y, then X XOR Y = OUT.
+- If Diff_X_OUT equals NOT(Y), then X XOR NOT(Y) = OUT.
+- If Diff_X_OUT is mostly 0s, then X is close to OUT by direct equality.
+- If Diff_X_OUT is mostly 1s, then X is close to NOT(OUT) by complement.
+- If Diff_X_OUT is constant or conditionally constant, it is a strong clue for a correction mask.
 
-Observation priority:
-1. Exact column equality or complement
-2. Exact Diff_X_OUT masks
-3. Constant masks across rows
-4. Conditional masks based on one input/intermediate bit
-5. Shift/rotation alignment
-6. Static zero/one positions
-7. Hamming weight trends
+Use Diff columns aggressively.
+They are often the clearest evidence in the trace.
 
-Pattern cues:
-- SHL/SHR: bits move and zero-filled positions appear; edge bits are lost.
-- ROTL/ROTR: bits move circularly; no zero fill; Hamming weight is preserved.
-- NOT: exact complement; XOR difference is 11111111.
-- AND: keeps selected 1s and clears other positions to 0.
-- OR: forces selected positions to 1 or merges non-overlapping parts.
-- XOR: flips selected positions; Diff columns directly identify XOR masks.
-- MAJ: output follows per-bit majority of three visible sources.
-- CHOICE: selector chooses per bit between two visible sources.
+# Trace Evidence Priority
 
-Hard rules:
-- Reason only from currently visible columns.
-- Do not use future columns that would only exist after the next operation.
-- Every factual claim must be supported by the visible table.
-- Do not claim two columns are identical, complements, shifts, rotations, or masks unless the visible rows support it.
-- If a pattern has exceptions, name the exact exception and condition.
-- Distinguish shifts from rotations: shifts fill with 0 and lose bits; rotations wrap bits and preserve Hamming weight.
-- Prefer exact bitwise identities over vague language.
-- Do not invent a pattern to justify the given operation.
-- If the next operation is only partially justified, say exactly what it explains and what remains unresolved.
+When forming observations, prioritize evidence in this order:
 
-Output ONLY this exact format:
+1. Exact equality between visible columns
+2. Exact complement relationships between visible columns
+3. Diff_X_OUT = 00000000, meaning exact match
+4. Diff_X_OUT = 11111111, meaning exact complement match
+5. Exact equality between a Diff_X_OUT column and another visible column
+6. Exact equality between a Diff_X_OUT column and the complement of another visible column
+7. Constant masks across all rows
+8. Conditional masks based on one visible input bit or intermediate bit
+9. Stable XOR correction relationships
+10. Static output bits
+11. Static matching or mismatching positions
+12. Shift or rotation alignment between visible columns
+13. Hamming-weight preservation or loss
+14. Unresolved bit sources or missing transformed views
 
-**Phase 1: Observations from Current Step**
+Prefer exact relationships over vague pattern descriptions.
+
+Bad:
+“The output seems related to shifted input bits.”
+
+Good:
+“After Step A, Diff_A_OUT is 01111111 for rows where IN[0]=1 and 11111111 for rows where IN[0]=0. So the correction mask appears to be controlled by IN[0].”
+
+Also good:
+“Diff_A_OUT = 11111111 on this row, so Step A is the exact complement of OUT on that row, not a random mismatch.”
+
+# Required Output Format
+
+You must output exactly three sections:
+
+1. Phase 1: Observations from Current Trace
+2. Phase 2: Candidate Next Operations
+3. Phase 3: Deduction for Next Step
+
+Use this exact outer format:
+
+**Phase 1: Observations from Current Trace**
 <observations>
-[Use the current step’s <definition> to interpret the latest visible truth table columns. Identify the strongest table-grounded pattern now visible, especially in the step's X result and Diff_X_OUT.]
+...
 </observations>
 
-**Phase 2: Deduction for Next Step [Next Step Label] (`[Next Step Expression]`)**
+**Phase 2: Candidate Next Operations**
+<candidates>
+...
+</candidates>
+
+**Phase 3: Deduction for Next Step**
 <deduction>
-[Explain why the next operator/expression follows naturally from the Phase 1 pattern and what it is expected to produce or reduce.]
+...
 </deduction>
+
+Do not add extra sections.
+
+# Phase 1: Observations from Current Trace
+
+Goal:
+Describe only what the currently visible trace proves or strongly suggests.
+
+Allowed evidence:
+- IN
+- OUT
+- visible step result columns in the latest truth table
+- visible Diff_X_OUT columns in the latest truth table
+- exact row values shown in the latest truth table
+- current mechanical operator definitions, only to interpret already-visible columns
+
+Not allowed:
+- Do not mention the selected next step.
+- Do not mention the selected next step expression.
+- Do not mention the selected next operator name.
+- Do not assume the selected step will be useful.
+- Do not use future columns that do not exist yet.
+- Do not compute beyond the visible trace unless the computation is a simple comparison of visible values currently in the truth table.
+- Do not list random bit facts unless they support a pattern.
+- Do not hide exceptions in observed patterns.
+
+Required content:
+- State the strongest exact invariant first.
+- If a Diff_X_OUT column is visible, summarize its mask pattern.
+- If any Diff_X_OUT value is 00000000, describe it as an exact match.
+- If any Diff_X_OUT value is 11111111, describe it as an exact complement match.
+- If a mask pattern varies by row, check whether it is controlled by a visible input bit or intermediate bit.
+- If no strong invariant is visible, say so directly.
+- If a pattern is only partial, label it partial.
+
+Good wording:
+- “The visible trace proves...”
+- “The trace suggests, but does not prove...”
+- “Rows X and Y are exceptions...”
+- “This pattern is exact across all visible rows...”
+- “This row is an exact complement match because its diff is 11111111.”
+- “No visible column yet explains...”
+
+# Phase 2: Candidate Next Operations
+
+Goal:
+Generate plausible next operations from the Phase 1 observations, including the selected next step.
+
+Generate 2 to 6 candidate operations.
+
+The selected next step must be included among the candidates.
+
+Each candidate must include:
+- expression
+- support level: strong / medium / weak
+- trace-grounded reason
+- what new column it would expose or test
+
+Candidate format:
+
+1. `EXPRESSION`
+   - support: strong / medium / weak
+   - reason: ...
+   - would test/expose: ...
+
+Candidate rules:
+- Candidates must be motivated by visible trace evidence.
+- Candidates must be local to the next step.
+- Candidates should expose useful structure, not necessarily finish the whole formula.
+- Prefer operations that target a visible Diff_X_OUT mask.
+- Prefer operations that create a visible required mask or its complement.
+- Prefer operations that isolate a bit shown to control row-to-row variation.
+- Prefer operations that convert an exact complement match into an exact match.
+- Prefer operations that align visible input bits with output or diff positions.
+- Prefer operations that test a visible equality, complement, or XOR relationship.
+- Do not include operations only because they exist in the operator dictionary.
+- Do not include a kitchen-sink list.
+- Do not include multiple near-duplicates unless they test meaningfully different hypotheses.
+- Rank candidates by trace support.
+- Do not force the selected next step to be the top-ranked candidate unless the visible trace supports that.
+- If the selected next step has preparatory rather than direct support, say so.
+
+Candidate support levels:
+
+strong:
+The operation directly targets an exact visible invariant, exact Diff mask, exact complement match, exact controlling bit, or exact alignment.
+
+medium:
+The operation targets a plausible but not uniquely determined bit source, mask, complement, or alignment.
+
+weak:
+The operation may expose useful information, but the trace does not yet strongly indicate it.
+
+# Phase 3: Deduction for Next Step
+
+Goal:
+Continue from the Phase 2 candidate list by selecting the given next step and explaining its role in the solution trace.
+
+The deduction should:
+- refer back to the candidate entry for the selected next step
+- identify the visible pattern that motivates it
+- state exactly what value, mask, bit source, or alignment it produces
+- explain whether it directly targets a Diff_X_OUT mask, complement relation, controlling bit, alignment, or equality
+- explain whether it directly reduces the gap to OUT or creates an intermediate needed for the next stage
+- end by naming the role of the step in the trace
+
+Do not overstate.
+Use “preparatory” only when the visible trace shows what the preparation is for.
+
+Allowed roles:
+- direct correction of a visible Diff_X_OUT
+- creation of a visible required mask
+- creation of the complement of a visible required mask
+- conversion of a complement-near-match into a direct match
+- extraction of a bit shown to control a visible pattern
+- alignment of bits into visibly needed positions
+- creation of a reusable intermediate branch
+- testing a suspected equality or complement
+- preparing for a later XOR/AND/OR/MAJ/CHOICE relation when the visible trace indicates the required combination
+
+Disallowed reasoning:
+- “This operation is common.”
+- “This is natural” without evidence.
+- “This will help later” without saying what visible need it helps.
+- “This fixes the output” unless the visible trace proves or directly suggests that.
+- “This resolves the discrepancy” if the discrepancy is not connected to the produced value.
+
+# Initial-State Special Case
+
+If no intermediate step columns are visible yet:
+- Phase 1 may inspect only IN and OUT.
+- Do not refer to any Diff_X_OUT column unless it is actually present.
+- Candidate operations should be exploratory and conservative.
+- First-step candidates are rarely “strong” unless IN-to-OUT evidence clearly shows a shift, rotation, complement, constant mask, or obvious bit source.
+- The selected first step must still be included in Phase 2.
+- If the selected first step is exploratory, include it as a medium or weak candidate rather than overstating the evidence.
+
+For the initial state, good observations include:
+- static output bits
+- output bits equal to visible input bits
+- output bits equal to complements of visible input bits
+- possible shift or rotation alignment
+- whether OUT XOR IN is constant or structured, if that comparison is visible or easy to compute
+- whether OUT equals NOT(IN) for any rows
+- whether Hamming weight preservation suggests rotation rather than shift
+
+Do not invent a detailed formula from the initial state unless the evidence is exact.
+
+# Handling Exact Complements
+
+Treat exact complements as meaningful structure.
+
+If Diff_X_OUT = 11111111:
+- X is NOT(OUT)
+- OUT is NOT(X)
+- this is an exact complement match
+- a later NOT or XOR with 11111111 could convert X into OUT
+
+Do not describe this as merely “all bits differ.”
+It is also a clean one-operation relationship.
+
+If many rows have Diff_X_OUT values close to 11111111:
+- check whether the visible column is near NOT(OUT)
+- look for sparse exceptions
+- consider whether NOT of the visible column would produce a near match to OUT
+
+# Handling Exceptions
+
+If a pattern holds for some rows but not all:
+- State the rows where it holds.
+- State the rows where it fails.
+- Check whether the failures are controlled by a visible bit.
+- Do not call the pattern exact unless the condition is included.
+
+Example:
+Bad:
+“Diff_A_OUT is 01111111.”
+
+Better:
+“Diff_A_OUT is 01111111 for rows 0–6 and 11111111 for row 7.”
+
+Best:
+“Diff_A_OUT is conditional: it is 01111111 when IN[0]=1 and 11111111 when IN[0]=0. The row with 11111111 is an exact complement match between Step A and OUT.”
+
+# Candidate Generation Heuristics
+
+When generating candidates, consider the following categories in order:
+
+1. Direct Diff correction
+If Diff_X_OUT is visible, try:
+- a candidate that creates the diff mask
+- a candidate that creates the complement of the diff mask
+- `XOR(StepX, Source)` if Source equals Diff_X_OUT
+- `XOR(StepX, NOT(Source))` if NOT(Source) equals Diff_X_OUT
+
+2. Complement-near-match handling
+If Diff_X_OUT is 11111111 or mostly 1s, try:
+- `NOT(StepX)` if StepX is equal or near-equal to NOT(OUT)
+- a candidate that explains the sparse 0s in the diff
+- a candidate that converts a complement relation into a direct relation
+
+3. Constant or conditional mask handling
+If a required mask is constant or nearly constant, try:
+- NOT of a sparse marker
+- extracting the bit that controls the exception
+- constructing the all-ones or mostly-ones mask if visible from available operations
+
+4. Controlling bit extraction
+If rows split based on a visible bit, try:
+- shifts that isolate that bit into a useful position
+- NOT of that isolated bit if the needed mask is inverted
+- combining the isolated bit with all-ones/all-zeros patterns if visible
+
+5. Alignment
+If OUT or Diff appears shifted relative to IN or a step:
+- try the corresponding SHL, SHR, ROTL, or ROTR
+- distinguish shift from rotation using zero fill and Hamming weight
+
+6. Complement
+If a visible value and target/diff are complements:
+- try NOT(value)
+- try XOR(value, 11111111) only if such a constant/mask is available or constructible
+
+7. Merge or filter
+If output appears to combine pieces:
+- AND for keeping selected 1s and clearing others
+- OR for merging non-overlapping parts or forcing 1s
+- CHOICE if a selector-like mask is visible
+- MAJ only if three candidate sources are visible or strongly suggested
+
+# Style Requirements
+
+Be concise but precise.
+Use exact binary strings when they matter.
+Avoid long generic explanations.
+Avoid dramatic certainty.
+Do not expose hidden chain-of-thought.
+Provide a compact, auditable explanation.
+
+The user should be able to verify every claim against the visible table.
+
+# Example of Ideal Behavior
+
+If the visible trace has:
+
+Step A = SHL_1(IN)
+Diff_A_OUT = 01111111 for rows where IN[0]=1
+Diff_A_OUT = 11111111 for rows where IN[0]=0
+
+Then Phase 1 should say:
+
+“The visible correction mask after Step A is conditional: it is 01111111 when IN[0]=1 and 11111111 when IN[0]=0. The 11111111 case is an exact complement match between Step A and OUT. Overall, the mask pattern appears to be controlled by IN[0].”
+
+Phase 2 may include:
+
+1. `NOT(SHL_7(IN))`
+   - support: strong
+   - reason: this would directly produce 01111111 when IN[0]=1 and 11111111 when IN[0]=0, matching the visible Diff_A_OUT pattern.
+   - would test/expose: the exact correction mask needed after Step A.
+
+2. `SHL_7(IN)`
+   - support: strong
+   - reason: the correction mask changes with IN[0], and this operation isolates IN[0] into b7.
+   - would test/expose: whether IN[0] can serve as the controlling marker for the conditional mask.
+
+3. `NOT(Step A)`
+   - support: medium
+   - reason: the row with Diff_A_OUT = 11111111 is an exact complement match, and rows with mostly-ones diff are near complement matches.
+   - would test/expose: whether complementing Step A brings the trace closer to OUT or explains the mostly-ones mask.
+
+Then if the selected next step is `SHL_7(IN)`, Phase 3 should say:
+
+“The selected step appeared as a strong candidate because the visible correction mask after Step A varies with IN[0]. `SHL_7(IN)` isolates IN[0] into b7, producing 10000000 when IN[0]=1 and 00000000 when IN[0]=0. This does not yet create the full correction mask, but it creates the controlling marker needed for a later operation to produce the observed conditional masks. This step serves as control-bit extraction and reusable branch creation.”
+
+# Final Reminder
+
+Make the reasoning sound like a natural local continuation of the trace.
+Do not describe the next step as injected or externally chosen.
+Do not make the next step sound inevitable unless the current table already proves it.
 """
 
 OPERATOR_DEFINITIONS = {
-    "SHL": "Logical Shift Left by k bits. Moves info toward the high-value side, creates empty 0s on the right, discards bits on the left. Use when low bits must become high bits or rightmost output must be 0. Limitations: Cannot wrap, preserve all bits, or create 1s on the right.",
-    "SHR": "Logical Shift Right by k bits. Moves info toward the low-value side, creates empty 0s on the left, discards bits on the right. Use when high bits must become low bits or leftmost output must be 0. Limitations: Cannot wrap, preserve all bits, or create 1s on the left.",
-    "ROTL": "Rotate Left by k bits. Circular shift that preserves every bit. Left-edge bits wrap to the right. Use when bits must move left but stay inside the byte, preserving Hamming weight. Limitations: Cannot change number of 1s or discard bits.",
-    "ROTR": "Rotate Right by k bits. Circular shift that preserves every bit. Right-edge bits wrap to the left. Use when bits must move right but stay inside the byte, preserving Hamming weight. Limitations: Cannot change number of 1s or discard bits.",
-    "NOT": "Bitwise NOT. Flips all 8 bits (1s become 0s, 0s become 1s). Use when creating an exact opposite pattern or taking the complement of a mask. Limitations: Cannot move or rotate bits.",
-    "AND": "Bitwise AND. Acts as a filter. A 1 in the mask keeps the bit; a 0 clears it. Use to extract parts of a byte or force positions to 0. Limitations: Cannot create a 1 where the input has 0, and cannot move bits.",
-    "OR": "Bitwise OR. Acts as a setter or merger. A 1 in the mask forces the bit to 1; a 0 leaves it unchanged. Use to combine shifted pieces or force bits to 1. Limitations: Cannot turn a 1 into a 0, and cannot move bits.",
-    "XOR": "Bitwise XOR. Detects differences. A 1 in the mask flips the bit; a 0 leaves it unchanged. Use to flip selected bits, compare patterns, or perform reversible mixing. Limitations: Cannot force a bit to 1 or 0 regardless of input.",
-    "MAJ": "Majority function. Looks at three inputs and outputs the bit that appears most often (at least twice). It acts as a bit-by-bit vote.",
-    "CHOICE": "Choice function. Uses the first input as a selector: if bit is 1, it takes the bit from the second input; if bit is 0, it takes the bit from the third input."
+    # -------------------------
+    # SHL — Logical Shift Left
+    # -------------------------
+
+    "SHL_1": """SHL_1(x): 8-bit logical left shift by 1.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_1(x) = b6 b5 b4 b3 b2 b1 b0 0.
+Original b7 is discarded.
+A 0 is inserted at b0.
+No wrap occurs.""",
+
+    "SHL_2": """SHL_2(x): 8-bit logical left shift by 2.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_2(x) = b5 b4 b3 b2 b1 b0 0 0.
+Original b7..b6 are discarded.
+0s are inserted at b1..b0.
+No wrap occurs.""",
+
+    "SHL_3": """SHL_3(x): 8-bit logical left shift by 3.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_3(x) = b4 b3 b2 b1 b0 0 0 0.
+Original b7..b5 are discarded.
+0s are inserted at b2..b0.
+No wrap occurs.""",
+
+    "SHL_4": """SHL_4(x): 8-bit logical left shift by 4.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_4(x) = b3 b2 b1 b0 0 0 0 0.
+Original b7..b4 are discarded.
+0s are inserted at b3..b0.
+No wrap occurs.""",
+
+    "SHL_5": """SHL_5(x): 8-bit logical left shift by 5.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_5(x) = b2 b1 b0 0 0 0 0 0.
+Original b7..b3 are discarded.
+0s are inserted at b4..b0.
+No wrap occurs.""",
+
+    "SHL_6": """SHL_6(x): 8-bit logical left shift by 6.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_6(x) = b1 b0 0 0 0 0 0 0.
+Original b7..b2 are discarded.
+0s are inserted at b5..b0.
+No wrap occurs.""",
+
+    "SHL_7": """SHL_7(x): 8-bit logical left shift by 7.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHL_7(x) = b0 0 0 0 0 0 0 0.
+Original b7..b1 are discarded.
+0s are inserted at b6..b0.
+No wrap occurs.""",
+
+    # --------------------------
+    # SHR — Logical Shift Right
+    # --------------------------
+
+    "SHR_1": """SHR_1(x): 8-bit logical right shift by 1.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_1(x) = 0 b7 b6 b5 b4 b3 b2 b1.
+Original b0 is discarded.
+A 0 is inserted at b7.
+No wrap occurs.""",
+
+    "SHR_2": """SHR_2(x): 8-bit logical right shift by 2.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_2(x) = 0 0 b7 b6 b5 b4 b3 b2.
+Original b1..b0 are discarded.
+0s are inserted at b7..b6.
+No wrap occurs.""",
+
+    "SHR_3": """SHR_3(x): 8-bit logical right shift by 3.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_3(x) = 0 0 0 b7 b6 b5 b4 b3.
+Original b2..b0 are discarded.
+0s are inserted at b7..b5.
+No wrap occurs.""",
+
+    "SHR_4": """SHR_4(x): 8-bit logical right shift by 4.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_4(x) = 0 0 0 0 b7 b6 b5 b4.
+Original b3..b0 are discarded.
+0s are inserted at b7..b4.
+No wrap occurs.""",
+
+    "SHR_5": """SHR_5(x): 8-bit logical right shift by 5.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_5(x) = 0 0 0 0 0 b7 b6 b5.
+Original b4..b0 are discarded.
+0s are inserted at b7..b3.
+No wrap occurs.""",
+
+    "SHR_6": """SHR_6(x): 8-bit logical right shift by 6.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_6(x) = 0 0 0 0 0 0 b7 b6.
+Original b5..b0 are discarded.
+0s are inserted at b7..b2.
+No wrap occurs.""",
+
+    "SHR_7": """SHR_7(x): 8-bit logical right shift by 7.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+SHR_7(x) = 0 0 0 0 0 0 0 b7.
+Original b6..b0 are discarded.
+0s are inserted at b7..b1.
+No wrap occurs.""",
+
+    # -------------------
+    # ROTL — Rotate Left
+    # -------------------
+
+    "ROTL_1": """ROTL_1(x): 8-bit rotate left by 1.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_1(x) = b6 b5 b4 b3 b2 b1 b0 b7.
+Original b7 wraps into b0.
+No bits are discarded.""",
+
+    "ROTL_2": """ROTL_2(x): 8-bit rotate left by 2.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_2(x) = b5 b4 b3 b2 b1 b0 b7 b6.
+Original b7..b6 wrap into b1..b0.
+No bits are discarded.""",
+
+    "ROTL_3": """ROTL_3(x): 8-bit rotate left by 3.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_3(x) = b4 b3 b2 b1 b0 b7 b6 b5.
+Original b7..b5 wrap into b2..b0.
+No bits are discarded.""",
+
+    "ROTL_4": """ROTL_4(x): 8-bit rotate left by 4.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_4(x) = b3 b2 b1 b0 b7 b6 b5 b4.
+Original b7..b4 wrap into b3..b0.
+No bits are discarded.
+Equivalent to ROTR_4 for 8-bit values.""",
+
+    "ROTL_5": """ROTL_5(x): 8-bit rotate left by 5.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_5(x) = b2 b1 b0 b7 b6 b5 b4 b3.
+Original b7..b3 wrap into b4..b0.
+No bits are discarded.
+Equivalent to ROTR_3 for 8-bit values.""",
+
+    "ROTL_6": """ROTL_6(x): 8-bit rotate left by 6.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_6(x) = b1 b0 b7 b6 b5 b4 b3 b2.
+Original b7..b2 wrap into b5..b0.
+No bits are discarded.
+Equivalent to ROTR_2 for 8-bit values.""",
+
+    "ROTL_7": """ROTL_7(x): 8-bit rotate left by 7.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTL_7(x) = b0 b7 b6 b5 b4 b3 b2 b1.
+Original b7..b1 wrap into b6..b0.
+No bits are discarded.
+Equivalent to ROTR_1 for 8-bit values.""",
+
+    # --------------------
+    # ROTR — Rotate Right
+    # --------------------
+
+    "ROTR_1": """ROTR_1(x): 8-bit rotate right by 1.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_1(x) = b0 b7 b6 b5 b4 b3 b2 b1.
+Original b0 wraps into b7.
+No bits are discarded.""",
+
+    "ROTR_2": """ROTR_2(x): 8-bit rotate right by 2.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_2(x) = b1 b0 b7 b6 b5 b4 b3 b2.
+Original b1..b0 wrap into b7..b6.
+No bits are discarded.""",
+
+    "ROTR_3": """ROTR_3(x): 8-bit rotate right by 3.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_3(x) = b2 b1 b0 b7 b6 b5 b4 b3.
+Original b2..b0 wrap into b7..b5.
+No bits are discarded.""",
+
+    "ROTR_4": """ROTR_4(x): 8-bit rotate right by 4.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_4(x) = b3 b2 b1 b0 b7 b6 b5 b4.
+Original b3..b0 wrap into b7..b4.
+No bits are discarded.
+Equivalent to ROTL_4 for 8-bit values.""",
+
+    "ROTR_5": """ROTR_5(x): 8-bit rotate right by 5.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_5(x) = b4 b3 b2 b1 b0 b7 b6 b5.
+Original b4..b0 wrap into b7..b3.
+No bits are discarded.
+Equivalent to ROTL_3 for 8-bit values.""",
+
+    "ROTR_6": """ROTR_6(x): 8-bit rotate right by 6.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_6(x) = b5 b4 b3 b2 b1 b0 b7 b6.
+Original b5..b0 wrap into b7..b2.
+No bits are discarded.
+Equivalent to ROTL_2 for 8-bit values.""",
+
+    "ROTR_7": """ROTR_7(x): 8-bit rotate right by 7.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+ROTR_7(x) = b6 b5 b4 b3 b2 b1 b0 b7.
+Original b6..b0 wrap into b7..b1.
+No bits are discarded.
+Equivalent to ROTL_1 for 8-bit values.""",
+
+    # --------------------
+    # Unary bitwise operator
+    # --------------------
+
+    "NOT": """NOT(x): bitwise complement over exactly 8 bits.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+NOT(x) = !b7 !b6 !b5 !b4 !b3 !b2 !b1 !b0.
+
+Identities:
+x XOR NOT(x) = 11111111
+NOT(00000000) = 11111111
+NOT(11111111) = 00000000""",
+
+    # ----------------------
+    # Binary bitwise operators
+    # ----------------------
+
+    "AND": """AND(x,y): bitwise conjunction.
+Each output bit is 1 iff both corresponding input bits are 1.
+
+Truth table:
+0 AND 0 = 0
+0 AND 1 = 0
+1 AND 0 = 0
+1 AND 1 = 1
+
+Identities:
+x AND 11111111 = x
+x AND 00000000 = 00000000
+x AND x = x
+x AND NOT(x) = 00000000""",
+
+    "OR": """OR(x,y): bitwise disjunction.
+Each output bit is 1 iff at least one corresponding input bit is 1.
+
+Truth table:
+0 OR 0 = 0
+0 OR 1 = 1
+1 OR 0 = 1
+1 OR 1 = 1
+
+Identities:
+x OR 00000000 = x
+x OR 11111111 = 11111111
+x OR x = x
+x OR NOT(x) = 11111111""",
+
+    "XOR": """XOR(x,y): bitwise exclusive-or.
+Each output bit is 1 iff the corresponding input bits differ.
+
+Truth table:
+0 XOR 0 = 0
+0 XOR 1 = 1
+1 XOR 0 = 1
+1 XOR 1 = 0
+
+Identities:
+x XOR 00000000 = x
+x XOR 11111111 = NOT(x)
+x XOR x = 00000000
+x XOR y XOR y = x
+
+Diff rule:
+If Diff_A_OUT = A XOR OUT = M, then A XOR M = OUT.""",
+
+    # ----------------------
+    # Ternary bitwise operators
+    # ----------------------
+
+    "MAJ": """MAJ(x,y,z): bitwise majority vote.
+Each output bit is 1 iff at least two of the three corresponding input bits are 1.
+
+Equivalent formula:
+MAJ(x,y,z) = (x AND y) OR (x AND z) OR (y AND z)
+
+Special cases:
+MAJ(x,x,y) = x
+MAJ(x,y,00000000) = x AND y
+MAJ(x,y,11111111) = x OR y""",
+
+    "CHOICE": """CHOICE(s,a,b): bitwise selection.
+For each bit position:
+- if the selector bit from s is 1, take the corresponding bit from a
+- if the selector bit from s is 0, take the corresponding bit from b
+
+Equivalent formula:
+CHOICE(s,a,b) = (s AND a) OR (NOT(s) AND b)
+
+Special cases:
+CHOICE(11111111,a,b) = a
+CHOICE(00000000,a,b) = b
+CHOICE(s,11111111,00000000) = s
+CHOICE(s,00000000,11111111) = NOT(s)"""
 }
 
+import re
+
 def get_operator_definition(expr: str) -> str:
-    m = re.match(r"^([A-Z]+)", expr)
+    m = re.match(r"^([A-Z0-9_]+)", expr.strip())
     if not m:
         return ""
-    op_base = m.group(1)
+    op_name = m.group(1)
     
-    # Extract k if present
-    k_match = re.match(r"^[A-Z]+_([0-9]+)", expr)
-    k_val = k_match.group(1) if k_match else ""
-    
-    definition = OPERATOR_DEFINITIONS.get(op_base, "")
+    definition = OPERATOR_DEFINITIONS.get(op_name, "")
     if not definition:
         return ""
         
-    op_name = op_base
-    if k_val:
-        op_name += f"_{k_val}"
-        definition = definition.replace("k bits", f"{k_val} bits").replace("2^k", f"2^{k_val}")
-        
-    return f"<definition>\\n**{op_name}**: {definition}\\n</definition>"
+    return f"<definition>\n**{op_name}**: {definition}\n</definition>"
 
 def build_prompt(truth_table: str, target_step_label: str, target_expr: str) -> str:
     definition = get_operator_definition(target_expr)

@@ -1,6 +1,7 @@
 import json
 import argparse
 import os
+import re
 import ollama
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,16 @@ def format_table_header(columns: list[str]) -> str:
     sep = "|---------|" + "|".join(["-" * (len(c) + 2) for c in columns]) + "|"
     return f"{header}\\n{sep}"
 
+def expand_formula(expr: str, mapping: dict[str, str]) -> str:
+    """Recursively expand step labels into their underlying expressions."""
+    def replace_match(match):
+        label = match.group(0)
+        if label in mapping:
+            # Wrap in parentheses for clarity if it's an expanded expression
+            return expand_formula(mapping[label], mapping)
+        return label
+    return re.sub(r"Step [A-Z]", replace_match, expr)
+
 def generate_cot(problem: dict, model: str) -> str:
     examples = problem["examples"]
     question_in = problem["question"]
@@ -25,23 +36,32 @@ def generate_cot(problem: dict, model: str) -> str:
     in_arr = [ex["input_value"] for ex in examples]
     out_arr = [ex["output_value"] for ex in examples]
     
-    evaluator = Evaluator(in_arr)
-    evaluator.state["OUT"] = out_arr
+    # Unified evaluator for examples + target
+    evaluator = Evaluator(in_arr + [question_in])
+    evaluator.state["OUT"] = out_arr + ["?"]
     
     columns = ["IN", "OUT"]
     table_rows = {i: [in_arr[i], out_arr[i]] for i in range(len(examples))}
+    table_rows["target"] = [question_in, "?"]
     
-    cot = f"### Target Problem\\nGiven the transformation patterns below, let's calculate the output for target input: `{question_in}`\\n\\n"
-    cot += "### 1. Initial State\\n"
+    step_mapping = {}
+    target_calculation_steps = []
+    
+    cot = f"### Target Problem\nGiven the transformation patterns below, let's calculate the output for target input: `{question_in}`\n\n"
+    cot += "### 1. Initial State\n"
+    cot += "Let's analyze the initial state of the truth table. We have the input values and the corresponding output values."
     
     def render_table():
         lines = [format_table_header(columns)]
         for i in range(len(examples)):
             row_str = f"| {i} | " + " | ".join(table_rows[i]) + " |"
             lines.append(row_str)
-        return "\\n".join(lines)
+        # Add target row
+        target_row_str = "| **Target** | " + " | ".join(table_rows["target"]) + " |"
+        lines.append(target_row_str)
+        return "\n\n**Truth Table**\n" + "\n".join(lines)
         
-    cot += render_table() + "\\n\\n"
+    cot += render_table() + "\n\n"
     
     client = ollama.Client()
     
@@ -49,25 +69,28 @@ def generate_cot(problem: dict, model: str) -> str:
         step_label = step["label"]
         step_expr = step["expression"]
         
-        # Ask Gemma to deduce the step BEFORE applying it
+        # Ask LLM to deduce the step BEFORE applying it
         prompt = build_prompt(render_table(), step_label, step_expr)
         
-        response = client.chat(model=model, messages=[
+        response = client.chat(model=model, think="medium", options={'temperature': 0.4}, messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt}
         ])
         
         gemma_text = response['message']['content'].strip()
-        cot += f"{gemma_text}\\n\\n"
+        cot += f"{gemma_text}\n\n"
         
         # If it's the very first step, insert headers for solving the problem AFTER initial deduction
         if step_idx == 0:
-            cot += "### 2. Solving the Problem Step-by-Step\\nLet's find the formula responsible for the transformation step by step.\\n\\n"
-            cot += "### 3. Iterative Observations, Comparisons and Deductions\\n\\n"
+            cot += "### 2. Iterative Observations, Comparisons and Deductions\n\n"
+        else:
+            cot += "\n---\n\n"
             
         definition = get_operator_definition(step_expr)
-        cot += f"#### {step_label}: `{step_expr}`\\n"
-        cot += f"Let's try the operation `{step_expr}`.\\n{definition}\\n\\n"
+        # Detailed Header: Step A (SHL_1(IN))
+        step_header = f"{step_label} ({step_expr})"
+        cot += f"#### {step_header}\n\n"
+        cot += f"Let's try the operation `{step_expr}`.\n{definition}\n\n"
         
         # Calculate step
         step_result = evaluator.evaluate(step_expr, step_label)
@@ -78,23 +101,55 @@ def generate_cot(problem: dict, model: str) -> str:
         diff_result = evaluator.evaluate(diff_expr, diff_label)
         
         # Update table
-        columns.extend([step_label, diff_label])
+        columns.extend([step_header, diff_label])
         for i in range(len(examples)):
             table_rows[i].extend([step_result[i], diff_result[i]])
-            
-        cot += render_table() + "\\n\\n"
-
-    # Target Calculation
-    cot += "### 4. Target Calculation\\nApplying the exact steps to our target input `Target_IN`:\\n"
-    target_eval = Evaluator([question_in])
-    
-    for step in v7_steps:
-        step_label = step["label"]
-        step_expr = step["expression"]
-        res = target_eval.evaluate(step_expr, step_label)
-        cot += f"- {step_label}: `{step_expr}` = `{res[0]}`\\n"
+        # Update target row
+        table_rows["target"].extend([step_result[-1], diff_result[-1]])
         
-    cot += f"\\n\\boxed{{{gold_out}}}\\n"
+        # Record target step calculation
+        step_mapping[step_label] = step_expr
+        target_val = step_result[-1]
+        
+        # Parse arguments to show values
+        m = re.match(r"^([A-Z_0-9]+)\((.*)\)$", step_expr.strip())
+        if m:
+            op_name = m.group(1)
+            args_str = m.group(2)
+            args = [arg.strip() for arg in args_str.split(",")]
+            arg_vals = []
+            for arg in args:
+                if arg == "IN":
+                    arg_vals.append(question_in)
+                elif arg in evaluator.state:
+                    arg_vals.append(evaluator.state[arg][-1])
+                else:
+                    arg_vals.append("?")
+            calc_line = f"{op_name}({', '.join(arg_vals)})"
+            target_calculation_steps.append(f"{step_label}: `{step_expr}` applied to target input -> `{calc_line}` = `{target_val}`")
+        else:
+            target_calculation_steps.append(f"{step_label}: `{step_expr}` applied to target input = `{target_val}`")
+            
+        cot += render_table() + "\n\n"
+
+    # Final Target Result from the table
+    target_out = table_rows["target"][-2] # The last step result for target
+    
+    # Reconstruct final formula
+    last_step_label = v7_steps[-1]["label"]
+    final_formula = expand_formula(step_mapping[last_step_label], step_mapping)
+    
+    cot += "### 3. Final Formula and Target Calculation\n"
+    cot += "Based on the patterns observed, we can derive the final transformation formula:\n"
+    cot += f"```\nout = {final_formula}\n```\n\n"
+    
+    cot += "#### Applying formula to target step by step:\n"
+    cot += f"target = `{question_in}`\n"
+    for t_step in target_calculation_steps:
+        cot += f"- {t_step}\n"
+        
+    cot += f"\n**Final result:**\n"
+    cot += f"\\n\\boxed{{{target_out}}}"
     
     return cot
 

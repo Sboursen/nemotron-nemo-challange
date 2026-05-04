@@ -26,7 +26,7 @@ class Evaluator:
         op = op_full
         k = None
         
-        if op.startswith("shl_") or op.startswith("shr_") or op.startswith("rotl_"):
+        if op.startswith("shl_") or op.startswith("shr_") or op.startswith("rotl_") or op.startswith("rotr_"):
             parts = op.split("_")
             op = parts[0]
             k = parts[1]
@@ -35,15 +35,36 @@ class Evaluator:
         if k is not None:
             kwargs["k"] = k
             
-        if len(args) >= 1:
-            kwargs["a"] = self.state[args[0]]
-        if len(args) >= 2:
-            kwargs["b"] = self.state[args[1]]
-        if len(args) >= 3:
-            kwargs["c"] = self.state[args[2]]
+        # Get values for all args
+        all_vals = [self.state[arg] for arg in args]
+        batch_size = len(all_vals[0])
+        
+        # Identify indices that have '?' in any argument
+        valid_indices = [i for i in range(batch_size) if not any(all_vals[j][i] == "?" for j in range(len(all_vals)))]
+        
+        if not valid_indices:
+            result = ["?"] * batch_size
+        else:
+            # Prepare filtered inputs for valid indices
+            if len(args) >= 1:
+                kwargs["a"] = [all_vals[0][i] for i in valid_indices]
+            if len(args) >= 2:
+                kwargs["b"] = [all_vals[1][i] for i in valid_indices]
+            if len(args) >= 3:
+                kwargs["c"] = [all_vals[2][i] for i in valid_indices]
+                
+            raw_result = run_bit_ops(kwargs)
+            valid_results = raw_result.get("results") or [raw_result.get("result")]
             
-        raw_result = run_bit_ops(kwargs)
-        result = raw_result.get("results") or [raw_result.get("result")]
+            # Reconstruct full result array with '?' at invalid indices
+            result = []
+            valid_ptr = 0
+            for i in range(batch_size):
+                if i in valid_indices:
+                    result.append(valid_results[valid_ptr])
+                    valid_ptr += 1
+                else:
+                    result.append("?")
         
         if step_label:
             self.state[step_label] = result
