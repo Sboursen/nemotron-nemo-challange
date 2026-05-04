@@ -18,7 +18,7 @@ EXTENSION_PATH = REPO_ROOT / ".pi" / "extensions" / "nemotron-bit-reasoner" / "i
 ARTIFACT_ROOT = REPO_ROOT / ".tmp" / "pi-exp"
 MODEL_REF = "ollama/nemotron-3-nano:30b-cloud"
 PROVIDER = "ollama"
-PROMPT = "Solve this using these two files only: problem_prompt.md v7_vocabulary.md"
+PROMPT = "Solve this using these three files only: problem_prompt.md v7_formula.md v7_steps.md"
 
 
 @dataclass(frozen=True)

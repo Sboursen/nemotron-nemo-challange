@@ -14,7 +14,7 @@ REQUIRED_DATASET_FIELDS = {
     "question",
     "gold_answer",
     "v7_formula",
-    "v7_vocabulary",
+    "v7_steps",
     "v7_correct",
 }
 
@@ -26,13 +26,19 @@ class ExamplePair:
 
 
 @dataclass(frozen=True)
+class ExecutionStep:
+    label: str
+    expression: str
+
+
+@dataclass(frozen=True)
 class PromptBundle:
     problem_id: str
     examples: tuple[ExamplePair, ...]
     question: str
     gold_answer: str
     v7_formula: str
-    v7_vocabulary: tuple[str, ...]
+    v7_steps: tuple[ExecutionStep, ...]
     v7_correct: bool
 
 
@@ -69,7 +75,7 @@ def load_prompt_bundle(
             question=str(row["question"]),
             gold_answer=str(row["gold_answer"]),
             v7_formula=str(row["v7_formula"]),
-            v7_vocabulary=tuple(str(token) for token in row["v7_vocabulary"]),
+            v7_steps=tuple(ExecutionStep(**step) for step in row["v7_steps"]),
             v7_correct=bool(row["v7_correct"]),
         )
     if bundle is None:
@@ -79,13 +85,13 @@ def load_prompt_bundle(
 
 def render_examples_block(examples: tuple[ExamplePair, ...]) -> str:
     return "\n".join(
-        f"IN_{index} = 0b{example.input_value}, OUT_{index} = 0b{example.output_value}"
+        f"IN_{index} = {example.input_value}, OUT_{index} = {example.output_value}"
         for index, example in enumerate(examples)
     )
 
 
-def render_vocabulary_block(vocabulary: tuple[str, ...]) -> str:
-    return ", ".join(vocabulary)
+def render_steps_block(steps: tuple[ExecutionStep, ...]) -> str:
+    return "\n".join(f"{step.label} = {step.expression}" for step in steps)
 
 
 def compose_full_prompt(
@@ -95,8 +101,9 @@ def compose_full_prompt(
     replacements = {
         "{{EXAMPLE_COUNT}}": str(len(bundle.examples)),
         "{{EXAMPLES_BLOCK}}": render_examples_block(bundle.examples),
-        "{{TARGET_INPUT}}": f"0b{bundle.question}",
-        "{{V7_VOCABULARY}}": render_vocabulary_block(bundle.v7_vocabulary),
+        "{{TARGET_INPUT}}": bundle.question,
+        "{{V7_FORMULA}}": bundle.v7_formula,
+        "{{V7_STEPS}}": render_steps_block(bundle.v7_steps),
     }
     if "{{SYSTEM_PROMPT}}" in full_prompt:
         if system_prompt is None:

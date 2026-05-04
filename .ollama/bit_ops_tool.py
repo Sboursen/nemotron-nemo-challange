@@ -12,29 +12,70 @@ TOOL_SCHEMA = {
     "type": "function",
     "function": {
         "name": TOOL_NAME,
-        "description": "Run exact 8-bit bit operations via the canonical Python helper.",
+        "description": (
+            "Run exact 8-bit bit operations via the canonical Python helper. "
+            "Inputs a, b, and c may be a single plain 8-bit binary string like "
+            "10101010 or an array of them for batch evaluation. Batch arrays are "
+            "the default; pass a single string only when working one example at a "
+            "time. Use a for every operator; use b for and/or/xor/maj/ch; use c "
+            "for maj/ch; use k for shl/shr/rotl as a string integer from 0 to 7. "
+            "Scalar bit inputs may be broadcast across batch arrays. Results are "
+            "returned as plain 8-bit binary strings."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "op": {
                     "type": "string",
-                    "description": "One of: not, rev, shl, shr, rotl, and, or, xor, maj, ch",
+                    "description": (
+                        "Operator to run: not=flip each bit of a; rev=reverse the "
+                        "8-bit order of a; shl=logical left shift of a by k with "
+                        "zero fill; shr=logical right shift of a by k with zero "
+                        "fill; rotl=rotate a left by k; and=bitwise AND of a and "
+                        "b; or=bitwise OR of a and b; xor=bitwise XOR of a and b; "
+                        "maj=bitwise majority of a, b, and c; ch=bitwise choose "
+                        "using a as the selector, choosing b when a has bit 1 and c "
+                        "when a has bit 0."
+                    ),
                 },
                 "a": {
-                    "type": "string",
-                    "description": "First 8-bit binary input like 0b10101010",
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": (
+                        "First plain 8-bit binary input like 10101010, or an array of "
+                        "such inputs for batch evaluation. Batch is the default form. "
+                        "Required for every operator."
+                    ),
                 },
                 "b": {
-                    "type": "string",
-                    "description": "Second 8-bit binary input like 0b10101010",
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": (
+                        "Second plain 8-bit binary input like 10101010, or an array "
+                        "of such inputs for batch evaluation. Required only for and, "
+                        "or, xor, maj, and ch."
+                    ),
                 },
                 "c": {
-                    "type": "string",
-                    "description": "Third 8-bit binary input like 0b10101010",
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": (
+                        "Third plain 8-bit binary input like 10101010, or an array of "
+                        "such inputs for batch evaluation. Required only for maj and ch."
+                    ),
                 },
                 "k": {
                     "type": "string",
-                    "description": "Shift or rotation amount as a string from 0 to 7",
+                    "description": (
+                        "Shift or rotation amount. Required only for shl, shr, and "
+                        "rotl. Must be a string integer from 0 to 7."
+                    ),
                 },
             },
             "required": ["op"],
@@ -57,7 +98,8 @@ def build_command(
     for key in ("a", "b", "c", "k"):
         value = arguments.get(key)
         if value is not None:
-            command.extend([f"--{key}", str(value)])
+            rendered = json.dumps(value) if isinstance(value, list) else str(value)
+            command.extend([f"--{key}", rendered])
     return command
 
 

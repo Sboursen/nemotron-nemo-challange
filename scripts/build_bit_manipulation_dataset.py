@@ -40,6 +40,12 @@ class FormulaNode:
     args: tuple["FormulaNode", ...] = ()
 
 
+@dataclass(frozen=True)
+class ExecutionStep:
+    label: str
+    expression: str
+
+
 class FormulaParser:
     def __init__(self, formula: str):
         self.formula = sanitize_formula(formula)
@@ -208,6 +214,51 @@ def extract_vocabulary(node: FormulaNode) -> list[str]:
     return sorted(tokens, key=vocabulary_sort_key)
 
 
+def build_execution_steps(node: FormulaNode) -> list[ExecutionStep]:
+    steps: list[ExecutionStep] = []
+    labels_by_formula: dict[str, str] = {}
+
+    def _step_label(index: int) -> str:
+        value = index + 1
+        letters = ""
+        while value > 0:
+            value, remainder = divmod(value - 1, 26)
+            letters = chr(ord("A") + remainder) + letters
+        return f"Step {letters}"
+
+    def _render_input(current: FormulaNode) -> str:
+        if current.op is None:
+            return "IN"
+        if current.op in CONSTANT_TOKENS:
+            return current.op
+        rendered = serialize_formula(current)
+        label = labels_by_formula.get(rendered)
+        if label is None:
+            raise ValueError(f"Missing execution label for subexpression {rendered}")
+        return label
+
+    def _visit(current: FormulaNode) -> None:
+        if current.op is None or current.op in CONSTANT_TOKENS:
+            return
+
+        for child in current.args:
+            _visit(child)
+
+        rendered = serialize_formula(current)
+        if rendered in labels_by_formula:
+            return
+
+        expression = (
+            f"{current.op}({','.join(_render_input(child) for child in current.args)})"
+        )
+        label = _step_label(len(steps))
+        labels_by_formula[rendered] = label
+        steps.append(ExecutionStep(label=label, expression=expression))
+
+    _visit(node)
+    return steps
+
+
 def vocabulary_sort_key(token: str) -> tuple[int, int]:
     shift_match = SHIFT_RE.fullmatch(token)
     if shift_match:
@@ -277,7 +328,8 @@ def build_dataset(
         problem = problem_rows[problem_id]
         solver = solver_rows[problem_id]
         normalized_formula = normalize_formula(str(solver["v7_chosen_formula"]))
-        vocabulary = extract_vocabulary(parse_formula(normalized_formula))
+        formula_node = parse_formula(normalized_formula)
+        steps = build_execution_steps(formula_node)
         rows.append(
             {
                 "id": problem_id,
@@ -285,7 +337,10 @@ def build_dataset(
                 "question": problem["question"],
                 "gold_answer": problem["answer"],
                 "v7_formula": normalized_formula,
-                "v7_vocabulary": vocabulary,
+                "v7_steps": [
+                    {"label": step.label, "expression": step.expression}
+                    for step in steps
+                ],
                 "v7_correct": solver["v7_correct"],
             }
         )

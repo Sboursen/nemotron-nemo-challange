@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from pathlib import Path
 from typing import Any, Callable
-from urllib import error, request
+from urllib.parse import urlsplit
+
+import ollama
+from ollama import Client
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -35,7 +39,7 @@ from validate import build_summary
 
 DEFAULT_MODEL = "gemma4:31b-cloud"
 DEFAULT_REASONING_EFFORT = "high"
-DEFAULT_VARIANT = "gemma4-reasoning-high"
+DEFAULT_VARIANT = "proof-teacher-gemma4-reasoning-high"
 DEFAULT_URL = "http://127.0.0.1:11434/api/chat"
 DEFAULT_PROBLEMS = ("0245b9bb", "01248b76")
 
@@ -52,18 +56,22 @@ class AgentLoopError(RuntimeError):
 def post_chat(
     url: str, payload: dict[str, Any], timeout_seconds: float
 ) -> dict[str, Any]:
-    body = json.dumps(payload).encode("utf8")
-    http_request = request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
+    client = Client(host=_derive_ollama_host(url), timeout=timeout_seconds)
     try:
-        with request.urlopen(http_request, timeout=timeout_seconds) as response:
-            return json.loads(response.read().decode("utf8"))
-    except error.HTTPError as exc:
-        details = exc.read().decode("utf8", errors="replace")
-        raise RuntimeError(f"Ollama HTTP {exc.code}: {details}") from exc
-    except error.URLError as exc:
-        raise RuntimeError(f"Ollama request failed: {exc.reason}") from exc
+        response = client.chat(**payload)
+    except ollama.ResponseError as exc:
+        raise RuntimeError(f"Ollama HTTP {exc.status_code}: {exc.error}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Ollama request failed: {exc}") from exc
+
+    return response.model_dump(exclude_none=True)
+
+
+def _derive_ollama_host(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
 
 
 def _build_tool_message(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -74,16 +82,8 @@ def _build_tool_message(tool_name: str, result: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _normalize_assistant_message(message: dict[str, Any]) -> dict[str, Any]:
-    normalized: dict[str, Any] = {
-        "role": "assistant",
-        "content": message.get("content", "") or "",
-    }
-    if message.get("thinking"):
-        normalized["thinking"] = message["thinking"]
-    if message.get("tool_calls"):
-        normalized["tool_calls"] = message["tool_calls"]
-    return normalized
+def _is_batch_arguments(arguments: dict[str, Any]) -> bool:
+    return any(isinstance(arguments.get(key), list) for key in ("a", "b", "c"))
 
 
 def run_agent_loop(
@@ -98,22 +98,22 @@ def run_agent_loop(
     temperature: float | None,
     think: bool,
 ) -> dict[str, Any]:
-    messages: list[dict[str, Any]] = [
+    api_messages: list[dict[str, Any]] = [
         {"role": "user", "content": full_prompt},
     ]
     raw_log: list[dict[str, Any]] = []
     tool_calls_log: list[dict[str, Any]] = []
-    visible_parts: list[str] = []
     thinking_parts: list[str] = []
     assistant_turn_count = 0
     stop_reason = "turn_limit"
+    visible_text = ""
 
     def _partial_result() -> dict[str, Any]:
         return {
-            "messages": messages,
+            "messages": api_messages,
             "raw_log": raw_log,
             "tool_calls_log": tool_calls_log,
-            "visible_text": "".join(visible_parts),
+            "visible_text": visible_text,
             "thinking_text": "".join(thinking_parts),
             "assistant_turn_count": assistant_turn_count,
             "stop_reason": stop_reason,
@@ -122,22 +122,21 @@ def run_agent_loop(
     for _turn in range(max_turns):
         payload: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": api_messages,
             "tools": [TOOL_SCHEMA],
             "stream": False,
-            "think": think,
-            "reasoning": {"effort": DEFAULT_REASONING_EFFORT},
+            "think": DEFAULT_REASONING_EFFORT if think else False,
         }
         if temperature is not None:
             payload["options"] = {"temperature": temperature}
 
-        raw_log.append({"kind": "request", "payload": payload})
+        raw_log.append({"kind": "request", "payload": copy.deepcopy(payload)})
         try:
             response = request_chat(url, payload, timeout_seconds)
         except Exception as exc:
             stop_reason = "request_error"
             raise AgentLoopError(str(exc), _partial_result()) from exc
-        raw_log.append({"kind": "response", "payload": response})
+        raw_log.append({"kind": "response", "payload": copy.deepcopy(response)})
 
         assistant_message = response.get("message")
         if not isinstance(assistant_message, dict):
@@ -147,13 +146,14 @@ def run_agent_loop(
         assistant_turn_count += 1
         assistant_content = assistant_message.get("content", "") or ""
         assistant_thinking = assistant_message.get("thinking", "") or ""
-        if assistant_content:
-            visible_parts.append(assistant_content)
         if assistant_thinking:
             thinking_parts.append(assistant_thinking)
 
         tool_calls = assistant_message.get("tool_calls") or []
-        messages.append(_normalize_assistant_message(assistant_message))
+        if not tool_calls:
+            visible_text = assistant_content
+
+        api_messages.append(copy.deepcopy(assistant_message))
 
         if not tool_calls:
             stop_reason = str(response.get("done_reason") or "stop")
@@ -164,25 +164,22 @@ def run_agent_loop(
             tool_name = function.get("name")
             arguments = function.get("arguments") or {}
 
-            # INJECT VISIBLE MARKER FOR LOGGING
             marker = f"\n\n> [TOOL CALL: {tool_name}({json.dumps(arguments)})]\n\n"
-            if think:
-                thinking_parts.append(marker)
-            else:
-                visible_parts.append(marker)
+            thinking_parts.append(marker)
 
             record = {
                 "assistant_turn": assistant_turn_count,
                 "call_index": call_index,
                 "tool_name": tool_name,
                 "arguments": arguments,
+                "is_batch": _is_batch_arguments(arguments),
             }
 
             if tool_name != TOOL_NAME:
                 error_result = {"ok": False, "error": f"Unsupported tool: {tool_name}"}
                 record.update({"ok": False, "error": error_result["error"]})
                 tool_calls_log.append(record)
-                messages.append(
+                api_messages.append(
                     {
                         "role": "tool",
                         "tool_name": str(tool_name),
@@ -196,26 +193,25 @@ def run_agent_loop(
             except BitOpsToolError as exc:
                 record.update({"ok": False, "error": str(exc)})
                 tool_calls_log.append(record)
-                messages.append(
+                error_result = {"ok": False, "error": str(exc)}
+                api_messages.append(
                     {
                         "role": "tool",
                         "tool_name": TOOL_NAME,
-                        "content": json.dumps(
-                            {"ok": False, "error": str(exc)}, sort_keys=True
-                        ),
+                        "content": json.dumps(error_result, sort_keys=True),
                     }
                 )
                 continue
 
             record.update({"ok": True, "result": tool_result})
             tool_calls_log.append(record)
-            messages.append(_build_tool_message(TOOL_NAME, tool_result))
+            api_messages.append(_build_tool_message(TOOL_NAME, tool_result))
 
     return {
-        "messages": messages,
+        "messages": api_messages,
         "raw_log": raw_log,
         "tool_calls_log": tool_calls_log,
-        "visible_text": "".join(visible_parts),
+        "visible_text": visible_text,
         "thinking_text": "".join(thinking_parts),
         "assistant_turn_count": assistant_turn_count,
         "stop_reason": stop_reason,
@@ -266,6 +262,7 @@ def run_problem(
     except Exception as exc:
         stderr_lines.append(str(exc))
         result = {
+            "messages": [],
             "raw_log": [],
             "tool_calls_log": [],
             "visible_text": "",
@@ -274,6 +271,7 @@ def run_problem(
             "stop_reason": "error",
         }
 
+    write_json(variant_dir / "messages.json", result["messages"])
     write_jsonl(variant_dir / "raw.jsonl", result["raw_log"])
     write_jsonl(variant_dir / "tool_calls.jsonl", result["tool_calls_log"])
     write_text(variant_dir / "visible.md", result["visible_text"])
@@ -295,6 +293,10 @@ def run_problem(
         stop_reason=result["stop_reason"],
         thinking_text=result["thinking_text"],
         run_exit_ok=run_exit_ok,
+        target_input=bundle.question,
+        target_step_count_expected=len(bundle.v7_steps),
+        target_step_labels_expected=[step.label for step in bundle.v7_steps],
+        target_step_expressions_expected=[step.expression for step in bundle.v7_steps],
     )
     summary["dataset_jsonl"] = str(dataset_jsonl)
     summary["example_count"] = len(bundle.examples)

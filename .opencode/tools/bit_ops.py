@@ -10,13 +10,9 @@ VALID_OPS: Final = {"not", "rev", "shl", "shr", "rotl", "and", "or", "xor", "maj
 
 
 def parse_bits(name: str, value: str | None) -> str:
-    normalized = (value or "").strip().lower()
-    if normalized.startswith("0b"):
-        normalized = normalized[2:]
+    normalized = (value or "").strip()
     if len(normalized) != WIDTH or any(bit not in {"0", "1"} for bit in normalized):
-        raise ValueError(
-            f"{name} must be an 8-bit binary string like 0b01010101 or 01010101"
-        )
+        raise ValueError(f"{name} must be a plain 8-bit binary string like 01010101")
     return normalized
 
 
@@ -31,8 +27,35 @@ def parse_shift(op: str, value: str | None) -> int:
     return parsed
 
 
-def with_prefix(bits: str) -> str:
-    return f"0b{bits}"
+def parse_bits_or_list(
+    name: str, value: str | list[str] | None
+) -> str | list[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [parse_bits(name, item) for item in value]
+
+    stripped = value.strip()
+    if not stripped.startswith("["):
+        return parse_bits(name, stripped)
+
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"{name} must be a plain 8-bit binary string or a JSON array of plain 8-bit binary strings"
+        ) from exc
+    if not isinstance(parsed, list):
+        raise ValueError(
+            f"{name} must be a plain 8-bit binary string or a JSON array of plain 8-bit binary strings"
+        )
+    return [parse_bits(name, str(item)) for item in parsed]
+
+
+def format_input_value(parsed: str | list[str] | None) -> object:
+    if parsed is None:
+        return None
+    return parsed
 
 
 def not_bits(a: str) -> str:
@@ -83,12 +106,53 @@ def ch_bits(a: str, b: str, c: str) -> str:
     return or_bits(and_bits(a, b), and_bits(not_bits(a), c))
 
 
-def execute_bit_op(
+def execute_scalar_bit_op(
     *,
     op: str,
     a: str | None = None,
     b: str | None = None,
     c: str | None = None,
+    k: str | None = None,
+) -> str:
+    if op == "not":
+        return not_bits(parse_bits("a", a))
+    if op == "rev":
+        return rev_bits(parse_bits("a", a))
+    if op == "shl":
+        return shl(parse_bits("a", a), parse_shift(op, k))
+    if op == "shr":
+        return shr(parse_bits("a", a), parse_shift(op, k))
+    if op == "rotl":
+        return rotl(parse_bits("a", a), parse_shift(op, k))
+    if op == "and":
+        return and_bits(parse_bits("a", a), parse_bits("b", b))
+    if op == "or":
+        return or_bits(parse_bits("a", a), parse_bits("b", b))
+    if op == "xor":
+        return xor_bits(parse_bits("a", a), parse_bits("b", b))
+    if op == "maj":
+        return maj_bits(parse_bits("a", a), parse_bits("b", b), parse_bits("c", c))
+    return ch_bits(parse_bits("a", a), parse_bits("b", b), parse_bits("c", c))
+
+
+def expand_batch_operand(
+    name: str, value: str | list[str] | None, batch_count: int
+) -> list[str | None]:
+    if isinstance(value, list):
+        if len(value) != batch_count:
+            raise ValueError(
+                f"{name} batch length {len(value)} does not match expected batch length {batch_count}"
+            )
+        return value
+    return [value] * batch_count
+
+
+def execute_bit_op(
+    *,
+    op: str,
+    a: str | list[str] | None = None,
+    b: str | list[str] | None = None,
+    c: str | list[str] | None = None,
     k: str | None = None,
 ) -> dict[str, object]:
     normalized_op = op.strip().lower()
@@ -96,47 +160,68 @@ def execute_bit_op(
         supported = ", ".join(sorted(VALID_OPS))
         raise ValueError(f"op must be one of: {supported}")
 
-    if normalized_op == "not":
-        result_bits = not_bits(parse_bits("a", a))
-    elif normalized_op == "rev":
-        result_bits = rev_bits(parse_bits("a", a))
-    elif normalized_op == "shl":
-        result_bits = shl(parse_bits("a", a), parse_shift(normalized_op, k))
-    elif normalized_op == "shr":
-        result_bits = shr(parse_bits("a", a), parse_shift(normalized_op, k))
-    elif normalized_op == "rotl":
-        result_bits = rotl(parse_bits("a", a), parse_shift(normalized_op, k))
-    elif normalized_op == "and":
-        result_bits = and_bits(parse_bits("a", a), parse_bits("b", b))
-    elif normalized_op == "or":
-        result_bits = or_bits(parse_bits("a", a), parse_bits("b", b))
-    elif normalized_op == "xor":
-        result_bits = xor_bits(parse_bits("a", a), parse_bits("b", b))
-    elif normalized_op == "maj":
-        result_bits = maj_bits(
-            parse_bits("a", a), parse_bits("b", b), parse_bits("c", c)
-        )
-    else:
-        result_bits = ch_bits(
-            parse_bits("a", a), parse_bits("b", b), parse_bits("c", c)
-        )
+    parsed_a = parse_bits_or_list("a", a)
+    parsed_b = parse_bits_or_list("b", b)
+    parsed_c = parse_bits_or_list("c", c)
+    batch_count = max(
+        [
+            len(value)
+            for value in (parsed_a, parsed_b, parsed_c)
+            if isinstance(value, list)
+        ],
+        default=0,
+    )
 
-    inputs: dict[str, str] = {}
-    if a:
-        inputs["a"] = a
-    if b:
-        inputs["b"] = b
-    if c:
-        inputs["c"] = c
+    inputs: dict[str, object] = {}
+    formatted_a = format_input_value(parsed_a)
+    formatted_b = format_input_value(parsed_b)
+    formatted_c = format_input_value(parsed_c)
+    if formatted_a is not None:
+        inputs["a"] = formatted_a
+    if formatted_b is not None:
+        inputs["b"] = formatted_b
+    if formatted_c is not None:
+        inputs["c"] = formatted_c
     if k is not None:
         inputs["k"] = k
+
+    if batch_count == 0:
+        result_bits = execute_scalar_bit_op(
+            op=normalized_op,
+            a=parsed_a,
+            b=parsed_b,
+            c=parsed_c,
+            k=k,
+        )
+        return {
+            "ok": True,
+            "op": normalized_op,
+            "width": WIDTH,
+            "inputs": inputs,
+            "result": result_bits,
+        }
+
+    expanded_a = expand_batch_operand("a", parsed_a, batch_count)
+    expanded_b = expand_batch_operand("b", parsed_b, batch_count)
+    expanded_c = expand_batch_operand("c", parsed_c, batch_count)
+    results = [
+        execute_scalar_bit_op(
+            op=normalized_op,
+            a=expanded_a[index],
+            b=expanded_b[index],
+            c=expanded_c[index],
+            k=k,
+        )
+        for index in range(batch_count)
+    ]
 
     return {
         "ok": True,
         "op": normalized_op,
         "width": WIDTH,
         "inputs": inputs,
-        "result": with_prefix(result_bits),
+        "batch_count": batch_count,
+        "results": results,
     }
 
 

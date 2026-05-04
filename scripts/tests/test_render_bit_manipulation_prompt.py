@@ -21,7 +21,7 @@ SPEC.loader.exec_module(render_script)
 
 def _write_dataset(path: Path) -> None:
     path.write_text(
-        '{"id": "0245b9bb", "examples": [{"input_value": "10011111", "output_value": "01100011"}, {"input_value": "11011010", "output_value": "00111111"}], "question": "10001101", "gold_answer": "00001001", "v7_formula": "XOR(SHL_4(IN),OR(SHR_3(IN),NOT(ROTL_2(IN))))", "v7_vocabulary": ["SHL_4", "SHR_3", "ROTL_2", "NOT", "OR", "XOR"], "v7_correct": true}\n'
+        '{"id": "0245b9bb", "examples": [{"input_value": "10011111", "output_value": "01100011"}, {"input_value": "11011010", "output_value": "00111111"}], "question": "10001101", "gold_answer": "00001001", "v7_formula": "XOR(SHL_4(IN),OR(SHR_3(IN),NOT(ROTL_2(IN))))", "v7_steps": [{"label": "Step A", "expression": "SHL_4(IN)"}, {"label": "Step B", "expression": "SHR_3(IN)"}, {"label": "Step C", "expression": "ROTL_2(IN)"}, {"label": "Step D", "expression": "NOT(Step C)"}, {"label": "Step E", "expression": "OR(Step B,Step D)"}, {"label": "Step F", "expression": "XOR(Step A,Step E)"}], "v7_correct": true}\n'
     )
 
 
@@ -30,7 +30,7 @@ def test_render_prompt_uses_template_fields(tmp_path: Path) -> None:
     _write_dataset(dataset_jsonl)
     template_path = tmp_path / "full_prompt_template.txt"
     template_path.write_text(
-        "Intro\nCount={{EXAMPLE_COUNT}}\n{{EXAMPLES_BLOCK}}\nTarget={{TARGET_INPUT}}\nOps={{V7_VOCABULARY}}"
+        "Intro\nCount={{EXAMPLE_COUNT}}\n{{EXAMPLES_BLOCK}}\nTarget={{TARGET_INPUT}}\nFormula={{V7_FORMULA}}\nSteps:\n{{V7_STEPS}}"
     )
 
     prompt = render_script.render_prompt(
@@ -41,11 +41,12 @@ def test_render_prompt_uses_template_fields(tmp_path: Path) -> None:
 
     assert prompt.startswith("Intro")
     assert "Count=2" in prompt
-    assert "IN_0 = 0b10011111, OUT_0 = 0b01100011" in prompt
-    assert "IN_1 = 0b11011010, OUT_1 = 0b00111111" in prompt
-    assert "Target=0b10001101" in prompt
-    assert "Ops=SHL_4, SHR_3, ROTL_2, NOT, OR, XOR" in prompt
-    assert "XOR(SHL_4(IN),OR(SHR_3(IN),NOT(ROTL_2(IN))))" not in prompt
+    assert "IN_0 = 10011111, OUT_0 = 01100011" in prompt
+    assert "IN_1 = 11011010, OUT_1 = 00111111" in prompt
+    assert "Target=10001101" in prompt
+    assert "Formula=XOR(SHL_4(IN),OR(SHR_3(IN),NOT(ROTL_2(IN))))" in prompt
+    assert "Step A = SHL_4(IN)" in prompt
+    assert "Step F = XOR(Step A,Step E)" in prompt
 
 
 def test_render_prompt_defaults_to_ollama_prompt_files(tmp_path: Path) -> None:
@@ -63,7 +64,7 @@ def test_render_prompt_defaults_to_ollama_prompt_files(tmp_path: Path) -> None:
         template_path=template_path,
     )
 
-    assert prompt == "SYSTEM\nTarget=0b10001101"
+    assert prompt == "SYSTEM\nTarget=10001101"
 
 
 def test_main_writes_output_file(tmp_path: Path) -> None:
@@ -91,7 +92,7 @@ def test_main_writes_output_file(tmp_path: Path) -> None:
     )
 
     assert exit_code == 0
-    assert output_path.read_text() == "Prompt for 0b10001101"
+    assert output_path.read_text() == "Prompt for 10001101"
 
 
 def test_render_prompt_uses_ollama_defaults() -> None:

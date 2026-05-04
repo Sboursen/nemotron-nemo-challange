@@ -1,12 +1,15 @@
 {{SYSTEM_PROMPT}}
 
 ## Problem
-There are {{EXAMPLE_COUNT}} examples of the unknown 8-bit transformation:
+There are {{EXAMPLE_COUNT}} examples of the 8-bit transformation:
 {{EXAMPLES_BLOCK}}
 Target_IN = {{TARGET_INPUT}}
 
-## Operations
-The transformation uses these exact operations (unordered, no nesting info):
-{{V7_VOCABULARY}}
+## Known Formula
+{{V7_FORMULA}}
 
-Discover the correct formula using those operations, validate it on all {{EXAMPLE_COUNT}} examples, then compute the target output with `bit_ops`.
+## Execution Tree
+Follow these exact steps in order:
+{{V7_STEPS}}
+
+Prove why this formula works on all examples, then compute the target output with `bit_ops`.

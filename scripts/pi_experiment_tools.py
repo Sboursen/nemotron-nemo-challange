@@ -9,13 +9,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-BITSTRING_RE = re.compile(r"0b[01]{8}")
+BITSTRING_RE = re.compile(r"(?<![01])[01]{8}(?![01])")
 REASONING_BLOCK_RE = re.compile(r"<reasoning>.*?</reasoning>", re.S)
 BOXED_RE = re.compile(r"\\boxed\{([01]+)\}")
 FORBIDDEN_VISIBLE_TAG_RE = re.compile(r"</?(thinking|think)>")
-INLINE_TOOL_RESULT_RE = re.compile(r"bit_ops\([^\n]*?\)\s*(?:=>|=)\s*(0b[01]{8})")
+INLINE_TOOL_RESULT_RE = re.compile(r"bit_ops\([^\n]*?\)\s*(?:=>|=)\s*([01]{8})(?![01])")
 DERIVED_ASSIGNMENT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?!IN_\d+\b|OUT_\d+\b|Target_IN\b)([A-Za-z][A-Za-z0-9_]*)\s*=\s*(0b[01]{8})"
+    r"(?<![A-Za-z0-9_])(?!IN_\d+\b|OUT_\d+\b|Target_IN\b)([A-Za-z][A-Za-z0-9_]*)\s*=\s*([01]{8})(?![01])"
 )
 
 
@@ -193,7 +193,7 @@ def analyze_visible_grounding(text: str, recorded_outputs: set[str]) -> dict[str
 
     boxed_matches = BOXED_RE.findall(text)
     boxed_answer = boxed_matches[-1] if boxed_matches else ""
-    boxed_value = f"0b{boxed_answer}" if boxed_answer else ""
+    boxed_value = boxed_answer
     boxed_matches_recorded_output = (
         boxed_value in recorded_outputs if boxed_value else False
     )
