@@ -2,11 +2,12 @@ import json
 import argparse
 import os
 import re
+import sys
 import ollama
 from datetime import datetime
 from pathlib import Path
 from evaluator import Evaluator
-from prompts import SYSTEM_PROMPT, build_prompt, get_operator_definition
+from prompts import SYSTEM_PROMPT, CONCLUSION_SYSTEM_PROMPT, build_prompt, build_final_summary_prompt, get_operator_definition
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INPUT_FILE = REPO_ROOT / "references/tonghuikang/reasoning/bit_manipulation/problems.jsonl"
@@ -26,6 +27,23 @@ def expand_formula(expr: str, mapping: dict[str, str]) -> str:
             return expand_formula(mapping[label], mapping)
         return label
     return re.sub(r"Step [A-Z]", replace_match, expr)
+
+SUPPORTED_OPS = {"NOT", "REV", "SHL", "SHR", "ROTL", "AND", "OR", "XOR", "MAJ", "CH", "CHOICE"}
+
+def is_supported_problem(problem: dict) -> bool:
+    """Check if all operators in the problem's steps are supported by bit_ops tool."""
+    for step in problem.get("v7_steps", []):
+        expr = step["expression"]
+        # Extract operator name (e.g., SHL_1 -> SHL)
+        m = re.match(r"^([A-Z_0-9]+)\((.*)\)$", expr.strip())
+        if not m:
+            return False
+        op_name = m.group(1).upper()
+        base_op = op_name.split("_")[0] if "_" in op_name else op_name
+        
+        if base_op not in SUPPORTED_OPS:
+            return False
+    return True
 
 def generate_cot(problem: dict, model: str) -> str:
     examples = problem["examples"]
@@ -72,7 +90,7 @@ def generate_cot(problem: dict, model: str) -> str:
         # Ask LLM to deduce the step BEFORE applying it
         prompt = build_prompt(render_table(), step_label, step_expr)
         
-        response = client.chat(model=model, think="medium", options={'temperature': 0.4}, messages=[
+        response = client.chat(model=model, think="medium", options={"temperature": 0.3, "top_p": 0.95, "top_k": 64}, messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt}
         ])
@@ -131,6 +149,15 @@ def generate_cot(problem: dict, model: str) -> str:
             target_calculation_steps.append(f"{step_label}: `{step_expr}` applied to target input = `{target_val}`")
             
         cot += render_table() + "\n\n"
+        
+    # Final model call to provide summary/conclusion
+    prompt = build_final_summary_prompt(render_table())
+    response = client.chat(model=model, think="medium", messages=[
+        {"role": "system", "content": CONCLUSION_SYSTEM_PROMPT},
+        {"role": "user", "content": prompt}
+    ], options={"temperature": 0.3, "top_p": 0.95, "top_k": 64})
+    conclusion_text = response['message']['content'].strip()
+    cot += f"### Final Analytical Summary\n\n{conclusion_text}\n\n"
 
     # Final Target Result from the table
     target_out = table_rows["target"][-2] # The last step result for target
@@ -139,7 +166,7 @@ def generate_cot(problem: dict, model: str) -> str:
     last_step_label = v7_steps[-1]["label"]
     final_formula = expand_formula(step_mapping[last_step_label], step_mapping)
     
-    cot += "### 3. Final Formula and Target Calculation\n"
+    cot += "### 3. Target Calculation\n"
     cot += "Based on the patterns observed, we can derive the final transformation formula:\n"
     cot += f"```\nout = {final_formula}\n```\n\n"
     
@@ -149,7 +176,7 @@ def generate_cot(problem: dict, model: str) -> str:
         cot += f"- {t_step}\n"
         
     cot += f"\n**Final result:**\n"
-    cot += f"\\n\\boxed{{{target_out}}}"
+    cot += f"\n\\boxed{{{target_out}}}"
     
     return cot
 
@@ -157,29 +184,56 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=2)
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL)
+    parser.add_argument("--id", type=str, help="Specific problem ID to run")
     args = parser.parse_args()
     
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     out_dir = REPO_ROOT / "references" / "tonghuikang" / ".tmp" / "ollama-procedural" / timestamp
     os.makedirs(out_dir, exist_ok=True)
+    
     out_file = out_dir / "problems_with_cot_smoke.jsonl"
+    log_file = out_dir / "process.log"
+    
+    print(f"Run Directory: {out_dir}")
+    print(f"Log File: {log_file}")
+    
+    # Redirect stdout and stderr to the log file
+    log_f = open(log_file, "w", encoding="utf-8")
+    sys.stdout = log_f
+    sys.stderr = log_f
     
     with open(INPUT_FILE, "r") as f:
-        problems = [json.loads(line) for line in f]
+        all_problems = [json.loads(line) for line in f]
         
-    problems = problems[:args.limit]
+    if args.id:
+        problems = [p for p in all_problems if p.get("id") == args.id]
+        if not problems:
+            print(f"Problem ID {args.id} not found in dataset.", flush=True)
+            return
+        # Warn if the requested ID doesn't meet quality/support criteria
+        if not (problems[0].get("v7_correct") and is_supported_problem(problems[0])):
+            print(f"Warning: Problem {args.id} is either marked as incorrect or uses unsupported operators.", flush=True)
+    else:
+        # Filter problems: must be v7_correct and use supported operators
+        problems = [
+            p for p in all_problems 
+            if p.get("v7_correct") and is_supported_problem(p)
+        ]
+        print(f"Filtered {len(all_problems)} problems down to {len(problems)} supported problems.", flush=True)
+        problems = problems[:args.limit]
     
     with open(out_file, "w") as f:
         for p in problems:
-            print(f"Processing problem {p['id']}...")
+            print(f"Processing problem {p['id']}...", flush=True)
             try:
                 cot = generate_cot(p, args.model)
                 p["procedural_cot"] = cot
-                f.write(json.dumps(p) + "\\n")
+                f.write(json.dumps(p) + "\n")
+                f.flush()
             except Exception as e:
-                print(f"Error processing {p['id']}: {e}")
+                print(f"Error processing {p['id']}: {e}", flush=True)
                 
-    print(f"Smoke test results written to {out_file}")
+    print(f"Generation complete. Results written to {out_file}", flush=True)
 
 if __name__ == "__main__":
     main()

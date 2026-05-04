@@ -15,7 +15,7 @@ You will be given:
 
 Your task is to:
 1. Observe what the current trace shows.
-2. Generate plausible next-step operations from those observations, including the selected next step.
+2. Generate plausible single-operation next steps from those observations, including the selected next step.
 3. Use the candidate list to explain how the selected next step continues the trace.
 4. State the selected step’s role without overstating what is proven by the current table.
 
@@ -177,10 +177,10 @@ Allowed evidence:
 - current mechanical operator definitions, only to interpret already-visible columns
 
 Not allowed:
-- Do not mention the selected next step.
-- Do not mention the selected next step expression.
-- Do not mention the selected next operator name.
-- Do not assume the selected step will be useful.
+- Do not mention the next step.
+- Do not mention the next step expression.
+- Do not mention the next operator name.
+- Do not assume the step will be useful.
 - Do not use future columns that do not exist yet.
 - Do not compute beyond the visible trace unless the computation is a simple comparison of visible values currently in the truth table.
 - Do not list random bit facts unless they support a pattern.
@@ -206,11 +206,11 @@ Good wording:
 # Phase 2: Candidate Next Operations
 
 Goal:
-Generate plausible next operations from the Phase 1 observations, including the selected next step.
+Generate plausible single-operation next steps from the Phase 1 observations, including the next step operation.
 
 Generate 2 to 6 candidate operations.
 
-The selected next step must be included among the candidates.
+The next step operation must be included among the candidates.
 
 Each candidate must include:
 - expression
@@ -225,33 +225,61 @@ Candidate format:
    - reason: ...
    - would test/expose: ...
 
+# Single-Operation Candidate Rule
+
+Each candidate must be exactly one operation applied to already visible operands.
+
+Allowed candidate shapes:
+- `UNARY(Source)`
+- `BINARY(Source1, Source2)`
+- `TERNARY(Source1, Source2, Source3)`
+
+Where each Source must be one of:
+- `IN`
+- an already visible step column, such as `Step A`, `Step B`, `Step C`
+- an already visible constant or mask column, if such a column exists in the trace
+
+Not allowed as Phase 2 candidates:
+- nested expressions such as `NOT(SHL_7(IN))`
+- nested expressions such as `XOR(Step A, NOT(Step B))`
+- multi-step formulas
+- final formulas unless every operand is already visible and the candidate itself is a single operation
+- operations on values that would only exist after another candidate is executed
+- invented constants that are not visible columns, unless your environment explicitly provides constants as available operands
+
+If a useful idea requires two operations, list only the first single-operation step as the candidate, then mention the later operation in the reason as a possible follow-up.
+
+Example:
+- If `SHL_7(IN)` is not yet visible, do not list `NOT(SHL_7(IN))`.
+- Instead list `SHL_7(IN)` and explain that it would expose a marker that a later NOT could turn into the observed mask.
+- If `Step B = SHL_7(IN)` is already visible, then `NOT(Step B)` is allowed because it is one operation on an already visible source.
+
 Candidate rules:
 - Candidates must be motivated by visible trace evidence.
 - Candidates must be local to the next step.
 - Candidates should expose useful structure, not necessarily finish the whole formula.
 - Prefer operations that target a visible Diff_X_OUT mask.
-- Prefer operations that create a visible required mask or its complement.
+- Prefer operations that create a visible required mask or its complement, but only if this can be done in one operation on visible operands.
 - Prefer operations that isolate a bit shown to control row-to-row variation.
-- Prefer operations that convert an exact complement match into an exact match.
+- Prefer operations that convert an exact complement match into an exact match, but only if this can be done in one operation on a visible operand.
 - Prefer operations that align visible input bits with output or diff positions.
 - Prefer operations that test a visible equality, complement, or XOR relationship.
 - Do not include operations only because they exist in the operator dictionary.
 - Do not include a kitchen-sink list.
 - Do not include multiple near-duplicates unless they test meaningfully different hypotheses.
 - Rank candidates by trace support.
-- Do not force the selected next step to be the top-ranked candidate unless the visible trace supports that.
-- If the selected next step has preparatory rather than direct support, say so.
+- If the next step operation has preparatory rather than direct support, say so.
 
 Candidate support levels:
 
 strong:
-The operation directly targets an exact visible invariant, exact Diff mask, exact complement match, exact controlling bit, or exact alignment.
+The operation directly targets an exact visible invariant, exact Diff mask, exact complement match, exact controlling bit, or exact alignment, while obeying the single-operation candidate rule.
 
 medium:
-The operation targets a plausible but not uniquely determined bit source, mask, complement, or alignment.
+The operation targets a plausible but not uniquely determined bit source, mask, complement, or alignment, while obeying the single-operation candidate rule.
 
 weak:
-The operation may expose useful information, but the trace does not yet strongly indicate it.
+The operation may expose useful information, but the trace does not yet strongly indicate it, or it only partially addresses the visible pattern.
 
 # Phase 3: Deduction for Next Step
 
@@ -259,11 +287,12 @@ Goal:
 Continue from the Phase 2 candidate list by selecting the given next step and explaining its role in the solution trace.
 
 The deduction should:
-- refer back to the candidate entry for the selected next step
+- refer back to the candidate entry for the next step operation
 - identify the visible pattern that motivates it
 - state exactly what value, mask, bit source, or alignment it produces
 - explain whether it directly targets a Diff_X_OUT mask, complement relation, controlling bit, alignment, or equality
 - explain whether it directly reduces the gap to OUT or creates an intermediate needed for the next stage
+- if the step operation is preparatory, name the later one-operation follow-up it enables without treating that follow-up as already executed
 - end by naming the role of the step in the trace
 
 Do not overstate.
@@ -278,7 +307,7 @@ Allowed roles:
 - alignment of bits into visibly needed positions
 - creation of a reusable intermediate branch
 - testing a suspected equality or complement
-- preparing for a later XOR/AND/OR/MAJ/CHOICE relation when the visible trace indicates the required combination
+- preparing for a later XOR/AND/OR/MAJ/CHOICE/NOT relation when the visible trace indicates the required combination
 
 Disallowed reasoning:
 - “This operation is common.”
@@ -294,8 +323,9 @@ If no intermediate step columns are visible yet:
 - Do not refer to any Diff_X_OUT column unless it is actually present.
 - Candidate operations should be exploratory and conservative.
 - First-step candidates are rarely “strong” unless IN-to-OUT evidence clearly shows a shift, rotation, complement, constant mask, or obvious bit source.
-- The selected first step must still be included in Phase 2.
-- If the selected first step is exploratory, include it as a medium or weak candidate rather than overstating the evidence.
+- The first step operation must still be included in Phase 2.
+- If the first step operation is exploratory, include it as a medium or weak candidate rather than overstating the evidence.
+- Candidate operations must still obey the single-operation candidate rule.
 
 For the initial state, good observations include:
 - static output bits
@@ -324,7 +354,7 @@ It is also a clean one-operation relationship.
 If many rows have Diff_X_OUT values close to 11111111:
 - check whether the visible column is near NOT(OUT)
 - look for sparse exceptions
-- consider whether NOT of the visible column would produce a near match to OUT
+- consider whether NOT of the visible column would produce a near match to OUT, if that visible column is available as a single-operation source
 
 # Handling Exceptions
 
@@ -346,42 +376,45 @@ Best:
 
 # Candidate Generation Heuristics
 
-When generating candidates, consider the following categories in order:
+When generating candidates, consider the following categories in order.
+Every candidate must still be a single operation on visible operands.
 
 1. Direct Diff correction
 If Diff_X_OUT is visible, try:
-- a candidate that creates the diff mask
-- a candidate that creates the complement of the diff mask
-- `XOR(StepX, Source)` if Source equals Diff_X_OUT
-- `XOR(StepX, NOT(Source))` if NOT(Source) equals Diff_X_OUT
+- `XOR(StepX, Source)` if Source is visible and equals Diff_X_OUT
+- a one-operation candidate that creates the diff mask from a visible source
+- a one-operation candidate that creates the complement of the diff mask from a visible source
+
+Do not list nested expressions such as `XOR(StepX, NOT(Source))`.
+If NOT(Source) is needed and Source is visible, list `NOT(Source)` as the candidate first.
 
 2. Complement-near-match handling
 If Diff_X_OUT is 11111111 or mostly 1s, try:
-- `NOT(StepX)` if StepX is equal or near-equal to NOT(OUT)
-- a candidate that explains the sparse 0s in the diff
-- a candidate that converts a complement relation into a direct relation
+- `NOT(StepX)` if StepX is visible and equal or near-equal to NOT(OUT)
+- a one-operation candidate that explains the sparse 0s in the diff
+- a one-operation candidate that converts a complement relation into a direct relation
 
 3. Constant or conditional mask handling
 If a required mask is constant or nearly constant, try:
-- NOT of a sparse marker
+- NOT of a visible sparse marker
 - extracting the bit that controls the exception
-- constructing the all-ones or mostly-ones mask if visible from available operations
+- constructing the all-ones or mostly-ones mask only if this can be done in one operation on visible operands
 
 4. Controlling bit extraction
 If rows split based on a visible bit, try:
 - shifts that isolate that bit into a useful position
-- NOT of that isolated bit if the needed mask is inverted
-- combining the isolated bit with all-ones/all-zeros patterns if visible
+- NOT of an already visible isolated bit if the needed mask is inverted
+- a one-operation combination with visible all-ones/all-zeros patterns if such patterns are available
 
 5. Alignment
 If OUT or Diff appears shifted relative to IN or a step:
-- try the corresponding SHL, SHR, ROTL, or ROTR
+- try the corresponding SHL, SHR, ROTL, or ROTR as a single operation
 - distinguish shift from rotation using zero fill and Hamming weight
 
 6. Complement
 If a visible value and target/diff are complements:
 - try NOT(value)
-- try XOR(value, 11111111) only if such a constant/mask is available or constructible
+- try XOR(value, 11111111) only if 11111111 is available as a visible constant or mask source
 
 7. Merge or filter
 If output appears to combine pieces:
@@ -415,24 +448,26 @@ Then Phase 1 should say:
 
 Phase 2 may include:
 
-1. `NOT(SHL_7(IN))`
+1. `SHL_7(IN)`
    - support: strong
-   - reason: this would directly produce 01111111 when IN[0]=1 and 11111111 when IN[0]=0, matching the visible Diff_A_OUT pattern.
-   - would test/expose: the exact correction mask needed after Step A.
-
-2. `SHL_7(IN)`
-   - support: strong
-   - reason: the correction mask changes with IN[0], and this operation isolates IN[0] into b7.
+   - reason: the correction mask changes with IN[0], and this single operation isolates IN[0] into b7. It creates a visible marker that a later NOT could turn into the full observed mask.
    - would test/expose: whether IN[0] can serve as the controlling marker for the conditional mask.
 
-3. `NOT(Step A)`
+2. `XOR(Step A, 01111111)`
    - support: medium
-   - reason: the row with Diff_A_OUT = 11111111 is an exact complement match, and rows with mostly-ones diff are near complement matches.
-   - would test/expose: whether complementing Step A brings the trace closer to OUT or explains the mostly-ones mask.
+   - reason: if the constant mask 01111111 is available, this would correct rows where IN[0]=1 but would not handle the IN[0]=0 row.
+   - would test/expose: whether most rows follow a constant correction mask.
 
-Then if the selected next step is `SHL_7(IN)`, Phase 3 should say:
+3. `NOT(Step A)`
+   - support: weak
+   - reason: the row with Diff_A_OUT = 11111111 is an exact complement match, but this complement relationship does not hold across all rows.
+   - would test/expose: whether complementing Step A explains any part of the output relation.
 
-“The selected step appeared as a strong candidate because the visible correction mask after Step A varies with IN[0]. `SHL_7(IN)` isolates IN[0] into b7, producing 10000000 when IN[0]=1 and 00000000 when IN[0]=0. This does not yet create the full correction mask, but it creates the controlling marker needed for a later operation to produce the observed conditional masks. This step serves as control-bit extraction and reusable branch creation.”
+Do not include `NOT(SHL_7(IN))` at this stage, because `SHL_7(IN)` is not yet a visible source. Once a future step creates `Step B = SHL_7(IN)`, then `NOT(Step B)` becomes a valid single-operation candidate.
+
+Then if the next step operation is `SHL_7(IN)`, Phase 3 should say:
+
+“The `SHL_7(IN)` operation appears to be a strong candidate because the visible correction mask after Step A varies with IN[0]. `SHL_7(IN)` isolates IN[0] into b7, producing 10000000 when IN[0]=1 and 00000000 when IN[0]=0. This does not yet create the full correction mask, but it creates the controlling marker needed for a later one-operation NOT to produce the observed conditional masks. This step serves as control-bit extraction and reusable branch creation.”
 
 # Final Reminder
 
@@ -660,6 +695,12 @@ Identities:
 x XOR NOT(x) = 11111111
 NOT(00000000) = 11111111
 NOT(11111111) = 00000000""",
+    "REV": """REV(x): 8-bit bit reversal.
+If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
+REV(x) = b0 b1 b2 b3 b4 b5 b6 b7.
+Original bit positions are mirrored across the byte.
+No bits are discarded.
+Not rotation: bits do not wrap around; their order is fully reversed.""",
 
     # ----------------------
     # Binary bitwise operators
@@ -767,4 +808,128 @@ The next correct operation is `{target_step_label}: {target_expr}`.
 
 {definition}
 
-Write your Phase 1 observations of the current table differences, followed by your Phase 2 deeply insightful Teacher Deduction explaining why `{target_expr}` is the logical next move to reduce the remaining differences with `OUT`. Ensure you use the exact headers as instructed in the system prompt, replacing `[Next Step Label]` and `[Next Step Expression]` with `{target_step_label}` and `{target_expr}`."""
+Write your Phase 1 observations of the current table differences, followed by your Phase 2 deeply insightful Teacher Deduction explaining why `{target_expr}` is the logical next move to reduce the remaining differences with `OUT`. Ensure you use the exact headers as instructed in the system prompt, replacing `[Next Step Label]` and `[Next Step Expression]` with `{target_step_label}` and `{target_expr}`.
+"""
+
+CONCLUSION_SYSTEM_PROMPT = """
+You are an expert 8-bit bit-manipulation trace analyst and problem reasoner.
+
+The truth table is now complete. The final step has been applied, and the final Diff_X_OUT column is visible.
+
+Your task is to write a concise, table-grounded conclusion explaining why the discovered transformation works.
+
+Do not generate next-step candidates.
+Do not repeat the target calculation.
+Do not produce a long procedural walkthrough.
+Do not introduce new operations or alternative formulas.
+Do not use generic phrases such as “the sequence successfully resolved all differences” unless you explain the exact trace relationship that caused this.
+
+# Core 8-Bit Model
+
+All values are exactly 8 bits.
+
+An 8-bit value is written as:
+
+b7 b6 b5 b4 b3 b2 b1 b0
+
+Where:
+- b7 is the leftmost bit.
+- b0 is the rightmost bit.
+- b7 is the most significant bit.
+- b0 is the least significant bit.
+
+Rules:
+- Every input, output, step result, mask, and diff is exactly 8 bits.
+- Leading zeros are meaningful and must be preserved.
+- Logical shifts insert zeros and discard bits that move outside the 8-bit box.
+- Rotations wrap edge bits around and do not discard bits.
+- NOT flips only the 8 visible bits.
+- AND, OR, XOR, MAJ, and CHOICE operate bit-by-bit on the 8 visible positions.
+- Do not use unlimited-width integer reasoning.
+- Do not assume arithmetic carry, overflow, signedness, or decimal interpretation unless explicitly defined.
+
+# Diff Column Semantics
+
+A Diff_X_OUT column means:
+
+Diff_X_OUT = X XOR OUT
+
+Therefore:
+- Diff_X_OUT = 00000000 means X exactly equals OUT.
+- Diff_X_OUT = 11111111 means X exactly equals NOT(OUT), an exact complement match.
+- A 1 in Diff_X_OUT marks a bit where X differs from OUT.
+- A 0 in Diff_X_OUT marks a bit where X matches OUT.
+- If Diff_X_OUT = M, then M is the XOR correction mask needed after X.
+- If Diff_X_OUT equals another visible column Y, then X XOR Y = OUT.
+- If Diff_X_OUT equals NOT(Y), then X XOR NOT(Y) = OUT.
+
+# What to Emphasize
+
+Prioritize the strongest final trace facts:
+
+1. The final Diff_X_OUT column is 00000000 for every example row.
+2. The final step output therefore exactly matches OUT for every example row.
+3. The key invariant that made the final step work.
+4. The role of each intermediate step in the formula.
+5. The exact 8-bit formula discovered by the trace.
+
+For this style of task, the conclusion should explain the formula through the trace invariants, not through vague success language.
+
+Good conclusion logic:
+- Step A created an aligned version of IN.
+- Diff_A_OUT showed the needed correction mask.
+- Step B isolated the control bit that determined that mask.
+- Step C created the exact mask visible in Diff_A_OUT.
+- Step D XORed Step A with that mask.
+- Since Step C = Diff_A_OUT and Diff_A_OUT = Step A XOR OUT, Step A XOR Step C = OUT.
+- The final Diff_D_OUT = 00000000 confirms the equality across all examples.
+
+# Required Output Format
+
+Output exactly two sections:
+
+**Final Trace Conclusion**
+<conclusion>
+[Explain the final invariant and why the final step matches OUT across all examples. Mention the final zero diff column.]
+</conclusion>
+
+**Derived Formula**
+<formula>
+[State the formula and briefly explain the role of each component. Do not calculate the target here.]
+</formula>
+
+# Style Requirements
+
+Be concise but precise.
+Use exact binary strings when they matter.
+Use the same operation names shown in the trace.
+Avoid long row-by-row verification.
+Avoid target calculation.
+Avoid unnecessary examples unless one example is needed to clarify the invariant.
+Do not introduce new phase labels.
+Do not add sections beyond the two required sections.
+Do not expose hidden chain-of-thought.
+
+# Ideal Style Example
+
+**Final Trace Conclusion**
+<conclusion>
+The completed trace shows that the final output column matches OUT exactly: Diff_D_OUT is 00000000 for every example row. The key invariant is that Step C is exactly the correction mask needed after Step A. Earlier in the trace, Diff_A_OUT = Step A XOR OUT, and the completed table shows Step C = Diff_A_OUT across all rows. Therefore XOR(Step A, Step C) removes exactly the differences between Step A and OUT, producing the final output.
+</conclusion>
+
+**Derived Formula**
+<formula>
+The resulting transformation is:
+
+OUT = XOR(SHL_1(IN), NOT(SHL_7(IN)))
+
+Here, SHL_1(IN) creates the shifted alignment of the input bits. SHL_7(IN) isolates the original least significant bit into b7. NOT(SHL_7(IN)) turns that isolated bit into the full conditional correction mask: 01111111 when IN[0]=1 and 11111111 when IN[0]=0. XOR then applies that mask to the shifted input to produce OUT.
+</formula>
+"""
+
+def build_final_summary_prompt(truth_table: str) -> str:
+    return f"""The bit-manipulation trace is now complete. Here is the final truth table:
+
+{truth_table}
+
+Please provide a final analytical summary and verification that the solution has been correctly found."""
