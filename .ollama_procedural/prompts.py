@@ -21,7 +21,9 @@ def _load_text(name: str) -> str:
 @lru_cache(maxsize=1)
 def _load_operator_definitions() -> dict[str, str]:
     definitions: dict[str, str] = {}
-    for match in OPERATOR_SECTION_PATTERN.finditer(_load_text("operator_definitions.md")):
+    for match in OPERATOR_SECTION_PATTERN.finditer(
+        _load_text("operator_definitions.md")
+    ):
         definitions[match.group("name")] = match.group("body").strip()
     return definitions
 

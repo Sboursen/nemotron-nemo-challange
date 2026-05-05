@@ -5,6 +5,7 @@ from typing import Any
 from bit_ops_tool import run_bit_ops
 from expressions import lower_expression
 
+
 class Evaluator:
     def __init__(self, in_arr: list[str]):
         self.state: dict[str, list[str]] = {"IN": in_arr}

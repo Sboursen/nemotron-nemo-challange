@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,7 +21,9 @@ from prompts import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-INPUT_FILE = REPO_ROOT / "references/tonghuikang/reasoning/bit_manipulation/problems.jsonl"
+INPUT_FILE = (
+    REPO_ROOT / "references/tonghuikang/reasoning/bit_manipulation/problems.jsonl"
+)
 DEFAULT_MODEL = "gemma4:31b-cloud"
 CHAT_OPTIONS = {"temperature": 0.3, "top_p": 0.95, "top_k": 64}
 
@@ -101,7 +104,10 @@ def request_step_analysis(
         options=CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_prompt(truth_table, step_label, step_expr)},
+            {
+                "role": "user",
+                "content": build_prompt(truth_table, step_label, step_expr),
+            },
         ],
     )
     return response["message"]["content"].strip()
@@ -220,7 +226,9 @@ def generate_cot(problem: dict, model: str) -> str:
     cot += f"### Final Analytical Summary\n\n{conclusion_text}\n\n"
 
     last_step_label = v7_steps[-1]["label"]
-    final_formula = expand_formula(context.step_mapping[last_step_label], context.step_mapping)
+    final_formula = expand_formula(
+        context.step_mapping[last_step_label], context.step_mapping
+    )
     target_out = context.table_rows["target"][-2]
     cot += build_target_calculation_section(
         context,
@@ -239,7 +247,14 @@ def main() -> None:
     args = parser.parse_args()
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir = REPO_ROOT / "references" / "tonghuikang" / ".tmp" / "ollama-procedural" / timestamp
+    out_dir = (
+        REPO_ROOT
+        / "references"
+        / "tonghuikang"
+        / ".tmp"
+        / "ollama-procedural"
+        / timestamp
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     out_file = out_dir / "problems_with_cot_smoke.jsonl"
@@ -258,7 +273,9 @@ def main() -> None:
                 if not problems:
                     print(f"Problem ID {args.id} not found in dataset.", flush=True)
                     return
-                if not (problems[0].get("v7_correct") and is_supported_problem(problems[0])):
+                if not (
+                    problems[0].get("v7_correct") and is_supported_problem(problems[0])
+                ):
                     print(
                         f"Warning: Problem {args.id} is either marked as incorrect or uses unsupported operators.",
                         flush=True,
