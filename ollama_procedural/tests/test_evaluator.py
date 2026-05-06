@@ -4,28 +4,50 @@ from collections.abc import Callable
 
 import pytest
 
-import evaluator as evaluator_module
-from evaluator import Evaluator
+import ollama_procedural.evaluator as evaluator_module
+from ollama_procedural.bit_ops_tool import BitOpsToolError
+from ollama_procedural.evaluator import Evaluator, EvaluatorError
 
 
-def apply_bit_op(kwargs: dict[str, object]) -> dict[str, list[str]]:
+def apply_bit_op(kwargs: dict[str, object]) -> dict[str, object]:
     op = str(kwargs["op"])
     a_vals = list(kwargs.get("a", []))
     b_vals = list(kwargs.get("b", []))
     c_vals = list(kwargs.get("c", []))
     k = int(str(kwargs.get("k", "0")))
 
-    def unary(fn: Callable[[str], str]) -> dict[str, list[str]]:
-        return {"results": [fn(value) for value in a_vals]}
+    inputs = {key: kwargs[key] for key in ("a", "b", "c", "k") if key in kwargs}
 
-    def binary(fn: Callable[[str, str], str]) -> dict[str, list[str]]:
-        return {"results": [fn(a, b) for a, b in zip(a_vals, b_vals, strict=True)]}
-
-    def ternary(fn: Callable[[str, str, str], str]) -> dict[str, list[str]]:
+    def unary(fn: Callable[[str], str]) -> dict[str, object]:
         return {
+            "ok": True,
+            "op": op,
+            "width": 8,
+            "inputs": inputs,
+            "batch_count": len(a_vals),
+            "results": [fn(value) for value in a_vals],
+        }
+
+    def binary(fn: Callable[[str, str], str]) -> dict[str, object]:
+        return {
+            "ok": True,
+            "op": op,
+            "width": 8,
+            "inputs": inputs,
+            "batch_count": len(a_vals),
+            "results": [fn(a, b) for a, b in zip(a_vals, b_vals, strict=True)],
+        }
+
+    def ternary(fn: Callable[[str, str, str], str]) -> dict[str, object]:
+        return {
+            "ok": True,
+            "op": op,
+            "width": 8,
+            "inputs": inputs,
+            "batch_count": len(a_vals),
             "results": [
                 fn(a, b, c) for a, b, c in zip(a_vals, b_vals, c_vals, strict=True)
-            ]
+            ],
         }
 
     if op == "not":
@@ -219,3 +241,20 @@ def test_missing_state_keys_raise_key_error() -> None:
 
     with pytest.raises(KeyError):
         evaluator.evaluate("XOR(Step A,Step B)")
+
+
+def test_bit_ops_tool_failures_are_wrapped_with_expression_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        evaluator_module,
+        "run_bit_ops",
+        lambda _kwargs: (_ for _ in ()).throw(BitOpsToolError("bad payload")),
+    )
+
+    evaluator = Evaluator(["00000000"])
+
+    with pytest.raises(
+        EvaluatorError, match=r"bit_ops failed for NOT\(IN\): bad payload"
+    ):
+        evaluator.evaluate("NOT(IN)")

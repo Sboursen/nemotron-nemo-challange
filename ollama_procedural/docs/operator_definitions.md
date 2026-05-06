@@ -1,3 +1,9 @@
+## SHL_0
+SHL_0(x): 8-bit logical left shift by 0.
+The output is unchanged.
+No bits are discarded.
+No wrap occurs.
+
 ## SHL_1
 SHL_1(x): 8-bit logical left shift by 1.
 If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
@@ -52,6 +58,12 @@ If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
 SHL_7(x) = b0 0 0 0 0 0 0 0.
 Original b7..b1 are discarded.
 0s are inserted at b6..b0.
+No wrap occurs.
+
+## SHR_0
+SHR_0(x): 8-bit logical right shift by 0.
+The output is unchanged.
+No bits are discarded.
 No wrap occurs.
 
 ## SHR_1
@@ -110,6 +122,11 @@ Original b6..b0 are discarded.
 0s are inserted at b7..b1.
 No wrap occurs.
 
+## ROTL_0
+ROTL_0(x): 8-bit rotate left by 0.
+The output is unchanged.
+No bits are discarded.
+
 ## ROTL_1
 ROTL_1(x): 8-bit rotate left by 1.
 If x = b7 b6 b5 b4 b3 b2 b1 b0, then:
@@ -162,6 +179,12 @@ ROTL_7(x) = b0 b7 b6 b5 b4 b3 b2 b1.
 Original b7..b1 wrap into b6..b0.
 No bits are discarded.
 Equivalent to ROTR_1 for 8-bit values.
+
+## ROTR_0
+ROTR_0(x): 8-bit rotate right by 0.
+The output is unchanged.
+No bits are discarded.
+Equivalent to ROTL_0 for 8-bit values.
 
 ## ROTR_1
 ROTR_1(x): 8-bit rotate right by 1.

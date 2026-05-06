@@ -31,3 +31,11 @@ uv run python3 corpus.py
 uv run python3 train_sft.py
 uv run modal run upload_adapter.py
 ```
+
+## Ollama Procedural
+
+Run the procedural trace generator via the package entrypoint:
+
+```sh
+uv run --frozen python -m ollama_procedural.generator
+```

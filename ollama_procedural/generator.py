@@ -10,9 +10,9 @@ from pathlib import Path
 
 import ollama
 
-from evaluator import Evaluator
-from expressions import is_supported_expression, parse_expression
-from prompts import (
+from .evaluator import Evaluator
+from .expressions import is_supported_expression, parse_expression
+from .prompts import (
     CONCLUSION_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     build_final_summary_prompt,
@@ -25,7 +25,7 @@ INPUT_FILE = (
     REPO_ROOT / "references/tonghuikang/reasoning/bit_manipulation/problems.jsonl"
 )
 DEFAULT_MODEL = "gemma4:31b-cloud"
-CHAT_OPTIONS = {"temperature": 0.3, "top_p": 0.95, "top_k": 64}
+CHAT_OPTIONS = {"temperature": 0.2, "top_p": 0.95, "top_k": 64}
 
 
 @dataclass
@@ -100,7 +100,7 @@ def request_step_analysis(
 ) -> str:
     response = client.chat(
         model=model,
-        think="medium",
+        think="high",
         options=CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},

@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from bit_ops_tool import run_bit_ops
-from expressions import lower_expression
+from .bit_ops_tool import BitOpsToolError, run_bit_ops
+from .expressions import lower_expression
+
+
+class EvaluatorError(RuntimeError):
+    pass
 
 
 class Evaluator:
@@ -36,8 +40,11 @@ class Evaluator:
             if len(lowered.arguments) >= 3:
                 kwargs["c"] = [all_vals[2][i] for i in valid_indices]
 
-            raw_result = run_bit_ops(kwargs)
-            valid_results = raw_result.get("results") or [raw_result.get("result")]
+            try:
+                raw_result = run_bit_ops(kwargs)
+            except BitOpsToolError as exc:
+                raise EvaluatorError(f"bit_ops failed for {expr}: {exc}") from exc
+            valid_results = raw_result["results"]
 
             result = []
             valid_ptr = 0

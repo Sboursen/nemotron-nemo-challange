@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from expressions import get_definition_key
+from .expressions import get_definition_key
 
 DOCS_DIR = Path(__file__).resolve().parent / "docs"
 OPERATOR_SECTION_PATTERN = re.compile(
@@ -30,6 +30,7 @@ def _load_operator_definitions() -> dict[str, str]:
 
 SYSTEM_PROMPT = _load_text("system_prompt.md")
 CONCLUSION_SYSTEM_PROMPT = _load_text("conclusion_prompt.md")
+STEP_PROMPT_TEMPLATE = _load_text("step_prompt.md")
 
 
 def get_operator_definition(expr: str) -> str:
@@ -46,23 +47,13 @@ def get_operator_definition(expr: str) -> str:
 
 def build_prompt(truth_table: str, target_step_label: str, target_expr: str) -> str:
     definition = get_operator_definition(target_expr)
-    return f"""### Current Truth Table
-
-{truth_table}
-
-Selected step label: `{target_step_label}`
-Selected step expression: `{target_expr}`
-
-{definition}
-
-Use the exact three phases from the system prompt:
-1. observations from the current trace
-2. candidate next operations
-3. deduction for the selected step
-
-In Phase 2, include `{target_expr}` as one of the candidates.
-In Phase 3, explain why `{target_step_label}: {target_expr}` is justified by the current trace without treating it as already proven or inevitable.
-"""
+    definition_section = f"{definition}\n\n" if definition else ""
+    return STEP_PROMPT_TEMPLATE.format(
+        truth_table=truth_table,
+        target_step_label=target_step_label,
+        target_expr=target_expr,
+        definition_section=definition_section,
+    )
 
 
 def build_final_summary_prompt(truth_table: str) -> str:

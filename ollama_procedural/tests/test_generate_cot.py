@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-import generator
+import ollama_procedural.generator as generator
 
 
 class FakeEvaluator:
@@ -92,3 +92,30 @@ def test_generate_cot_uses_current_trace_and_builds_final_output(
         == generator.CONCLUSION_SYSTEM_PROMPT
     )
     assert "Diff_B_OUT" in fake_client.calls[2]["messages"][1]["content"]
+
+
+def test_generate_cot_smoke_uses_public_package_flow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = FakeClient()
+    monkeypatch.setattr(generator, "Evaluator", FakeEvaluator)
+    monkeypatch.setattr(generator.ollama, "Client", lambda: fake_client)
+
+    problem = {
+        "examples": [{"input_value": "00000001", "output_value": "00000010"}],
+        "question": "10101010",
+        "gold_answer": "11111111",
+        "v7_steps": [
+            {"label": "Step A", "expression": "SHL_1(IN)"},
+            {"label": "Step B", "expression": "XOR(Step A,IN)"},
+        ],
+    }
+
+    output = generator.generate_cot(problem, model="test-model")
+
+    assert "### Target Problem" in output
+    assert "### Final Analytical Summary" in output
+    assert "### 3. Target Calculation" in output
+    assert "out = XOR(SHL_1(IN),IN)" in output
+    assert "Step B: `XOR(Step A,IN)` applied to target input" in output
+    assert "\\boxed{11111111}" in output
