@@ -4,14 +4,17 @@ import ollama_procedural.generator as generator
 from ollama_procedural.generator import (
     TraceContext,
     apply_step_and_update_trace,
+    build_formula_section,
     build_target_calculation_section,
     expand_formula,
     format_table_header,
     is_supported_problem,
     prepare_problem_context,
     record_target_calculation_step,
+    render_bit_order_ruler,
+    render_initial_cot_table,
+    render_step_result_table,
     render_truth_table,
-    request_final_summary,
     request_step_analysis,
 )
 
@@ -109,6 +112,65 @@ def test_render_truth_table_includes_examples_and_target_rows() -> None:
     assert "| **Target** | 11110000 | ? | 10101010 |" in truth_table
 
 
+def test_render_bit_order_ruler_exact_output() -> None:
+    assert render_bit_order_ruler() == "Bit order: `b7 b6 b5 b4 b3 b2 b1 b0`"
+
+
+def test_render_initial_cot_table_exact_output() -> None:
+    context = TraceContext(
+        example_count=2,
+        question_in="10101010",
+        evaluator=object(),
+        columns=["IN", "OUT", "Step A", "Diff_A_OUT"],
+        table_rows={
+            0: ["00000001", "00000010", "00000010", "00000000"],
+            1: ["11110000", "00010001", "11100001", "11101110"],
+            "target": ["10101010", "?", "01010101", "?"],
+        },
+    )
+
+    assert render_initial_cot_table(context) == (
+        "| Row | IN | OUT |\n"
+        "| --- | --- | --- |\n"
+        "| 0 | 00000001 | 00000010 |\n"
+        "| 1 | 11110000 | 00010001 |\n"
+        "| Target | 10101010 | ? |"
+    )
+
+
+def test_render_step_result_table_exact_output() -> None:
+    context = TraceContext(
+        example_count=2,
+        question_in="10101010",
+        evaluator=object(),
+        columns=["IN", "OUT", "Step A (SHL_1(IN))", "Diff_A_OUT"],
+        table_rows={
+            0: ["00000001", "00000010", "00000010", "00000000"],
+            1: ["11110000", "00010001", "11100001", "11101110"],
+            "target": ["10101010", "?", "01010101", "?"],
+        },
+    )
+
+    assert render_step_result_table(
+        context,
+        "Step A (SHL_1(IN))",
+        "Diff_A_OUT",
+    ) == (
+        "| Row | Step A (SHL_1(IN)) | Diff_A_OUT |\n"
+        "| --- | --- | --- |\n"
+        "| 0 | 00000010 | 00000000 |\n"
+        "| 1 | 11100001 | 11101110 |\n"
+        "| Target | 01010101 | ? |"
+    )
+
+
+def test_build_formula_section_exact_output() -> None:
+    assert (
+        build_formula_section("XOR(SHL_1(IN),IN)")
+        == "### Final Formula\n```text\nout = XOR(SHL_1(IN),IN)\n```"
+    )
+
+
 class StubEvaluator:
     def __init__(self) -> None:
         self.state = {
@@ -198,24 +260,8 @@ def test_request_step_analysis_uses_system_prompt_and_rendered_user_prompt() -> 
     assert result == "step analysis"
     assert client.calls[0]["model"] == "test-model"
     assert client.calls[0]["messages"][0]["content"] == generator.SYSTEM_PROMPT
-    assert "Selected step label: `Step A`" in client.calls[0]["messages"][1]["content"]
-    assert (
-        "Selected step expression: `SHL_1(IN)`"
-        in client.calls[0]["messages"][1]["content"]
-    )
-
-
-def test_request_final_summary_uses_conclusion_prompt() -> None:
-    client = FakeClient("final summary")
-
-    result = request_final_summary(client, "test-model", "table")
-
-    assert result == "final summary"
-    assert client.calls[0]["model"] == "test-model"
-    assert (
-        client.calls[0]["messages"][0]["content"] == generator.CONCLUSION_SYSTEM_PROMPT
-    )
-    assert "table" in client.calls[0]["messages"][1]["content"]
+    assert "label: `Step A`" in client.calls[0]["messages"][1]["content"]
+    assert "expression: `SHL_1(IN)`" in client.calls[0]["messages"][1]["content"]
 
 
 def test_build_target_calculation_section_renders_formula_steps_and_boxed_answer() -> (
@@ -240,6 +286,7 @@ def test_build_target_calculation_section_renders_formula_steps_and_boxed_answer
     )
 
     assert "### 3. Target Calculation" in section
+    assert "Bit order: `b7 b6 b5 b4 b3 b2 b1 b0`" in section
     assert "out = NOT(IN)" in section
     assert "target = `11110000`" in section
     assert "Step A: `NOT(IN)` applied to target input" in section

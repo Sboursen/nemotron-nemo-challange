@@ -2,20 +2,23 @@
 
 {truth_table}
 
-### Selected Next Step
+### Next Step Hint
 
-label: `{target_step_label}`
-expression: `{target_expr}`
+hint label: `{target_step_label}`
+hint expression: `{target_expr}`
 
 {definition_section}
 
-Generate the three required sections from the system prompt.
+Generate exactly the three required XML-style blocks from the system prompt and no other text.
 
 Constraints for this step:
-- Use only the current truth table and the definition above.
-- Phase 1: report only the strongest current invariant, in 1–3 sentences.
-- Phase 2: include `{target_expr}` as one of 2–3 single-operation candidates.
-- Phase 2 candidate format: `EXPR` — support: strong/medium/weak; reason: ...; would test/expose: ...
-- Phase 3: explain `{target_step_label}: {target_expr}` in at most 3 sentences.
+- The current truth table shows the current trace state only.
+- The next-step hint is not yet executed and must not be used as evidence in <observations>.
+- <observations>: report only the top 2 current invariant or pattern, in 2–4 sentences. Make sure to reinforce your observations with examples from the truth table.
+- <candidates>: include `{target_expr}` as one of 2–3 single-operation candidate next operations.
+- <candidates> candidate format: `EXPR` — support: strong/medium/weak; fit: ...; contrast: ...
+- Diff_X_OUT columns are evidence only and must not be used as candidate operands.
+- <deduction>: explain how the hint `{target_step_label}: {target_expr}` fits the current trace in 1–3 sentences.
+- In <deduction>, describe what the hint would produce or expose, not what it has already produced.
 - Do not enumerate row-by-row calculations unless one exception matters.
-- Do not treat the selected step as already proven or inevitable.
+- Do not treat the hint as already proven or inevitable.

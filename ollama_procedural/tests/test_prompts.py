@@ -6,10 +6,8 @@ import pytest
 
 import ollama_procedural.prompts as prompts
 from ollama_procedural.prompts import (
-    CONCLUSION_SYSTEM_PROMPT,
     STEP_PROMPT_TEMPLATE,
     SYSTEM_PROMPT,
-    build_final_summary_prompt,
     build_prompt,
     get_operator_definition,
 )
@@ -32,20 +30,11 @@ def test_unknown_operator_definition_is_empty() -> None:
     assert get_operator_definition("UNKNOWN(IN)") == ""
 
 
-def test_system_prompt_contains_canonical_three_phases() -> None:
-    assert "**Phase 1: Observations from Current Trace**" in SYSTEM_PROMPT
-    assert "**Phase 2: Candidate Next Operations**" in SYSTEM_PROMPT
-    assert "**Phase 3: Deduction for Next Step**" in SYSTEM_PROMPT
+def test_system_prompt_contains_required_output_blocks() -> None:
+    assert "Output exactly these three XML-style blocks" in SYSTEM_PROMPT
     assert "<observations>" in SYSTEM_PROMPT
     assert "<candidates>" in SYSTEM_PROMPT
     assert "<deduction>" in SYSTEM_PROMPT
-
-
-def test_conclusion_prompt_contains_required_final_sections() -> None:
-    assert "**Final Trace Conclusion**" in CONCLUSION_SYSTEM_PROMPT
-    assert "<conclusion>" in CONCLUSION_SYSTEM_PROMPT
-    assert "**Derived Formula**" in CONCLUSION_SYSTEM_PROMPT
-    assert "<formula>" in CONCLUSION_SYSTEM_PROMPT
 
 
 def test_step_prompt_template_contains_required_placeholders() -> None:
@@ -60,27 +49,21 @@ def test_build_prompt_includes_selected_step_and_definition() -> None:
     prompt = build_prompt(truth_table, "Step A", "SHL_1(IN)")
 
     assert truth_table in prompt
-    assert "Selected step label: `Step A`" in prompt
-    assert "Selected step expression: `SHL_1(IN)`" in prompt
+    assert "hint label: `Step A`" in prompt
+    assert "hint expression: `SHL_1(IN)`" in prompt
     assert "**SHL_1**: SHL_1(x): 8-bit logical left shift by 1." in prompt
-    assert "1. observations from the current trace" in prompt
-    assert "2. candidate next operations" in prompt
-    assert "3. deduction for the selected step" in prompt
+    assert "Generate the three required sections from the system prompt." in prompt
+    assert "<observations>:" in prompt
+    assert "<candidates>:" in prompt
+    assert "<deduction>:" in prompt
 
 
 def test_build_prompt_renders_empty_definition_safely() -> None:
     prompt = build_prompt("| Example | IN | OUT |", "Step A", "UNKNOWN(IN)")
 
-    assert "Selected step label: `Step A`" in prompt
-    assert "Selected step expression: `UNKNOWN(IN)`" in prompt
+    assert "hint label: `Step A`" in prompt
+    assert "hint expression: `UNKNOWN(IN)`" in prompt
     assert "<definition>" not in prompt
-
-
-def test_build_final_summary_prompt_includes_truth_table() -> None:
-    truth_table = "| Example | IN | OUT |"
-    prompt = build_final_summary_prompt(truth_table)
-
-    assert truth_table in prompt
 
 
 def test_build_prompt_does_not_mention_teacher_deduction() -> None:

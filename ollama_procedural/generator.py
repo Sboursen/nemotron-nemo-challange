@@ -13,11 +13,8 @@ import ollama
 from .evaluator import Evaluator
 from .expressions import is_supported_expression, parse_expression
 from .prompts import (
-    CONCLUSION_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
-    build_final_summary_prompt,
     build_prompt,
-    get_operator_definition,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +23,7 @@ INPUT_FILE = (
 )
 DEFAULT_MODEL = "gemma4:31b-cloud"
 CHAT_OPTIONS = {"temperature": 0.2, "top_p": 0.95, "top_k": 64}
+BIT_ORDER_RULER = "Bit order: b7 b6 b5 b4 b3 b2 b1 b0"
 
 
 @dataclass
@@ -89,6 +87,52 @@ def render_truth_table(context: TraceContext) -> str:
         lines.append(row_str)
     lines.append("| **Target** | " + " | ".join(context.table_rows["target"]) + " |")
     return "\n\n**Truth Table**\n" + "\n".join(lines)
+
+
+def render_bit_order_ruler() -> str:
+    return BIT_ORDER_RULER
+
+
+def _render_compact_table(
+    value_headers: list[str],
+    example_rows: list[list[str]],
+    target_row: list[str],
+) -> str:
+    header = "| Row | " + " | ".join(value_headers) + " |"
+    sep = "| --- | " + " | ".join(["---"] * len(value_headers)) + " |"
+    lines = [header, sep]
+    for row_index, values in enumerate(example_rows):
+        lines.append(f"| {row_index} | " + " | ".join(values) + " |")
+    lines.append("| Target | " + " | ".join(target_row) + " |")
+    return "\n".join(lines)
+
+
+def render_initial_cot_table(context: TraceContext) -> str:
+    example_rows = [context.table_rows[i][:2] for i in range(context.example_count)]
+    target_row = context.table_rows["target"][:2]
+    return _render_compact_table(["IN", "OUT"], example_rows, target_row)
+
+
+def render_step_result_table(
+    context: TraceContext,
+    step_header: str,
+    diff_label: str,
+) -> str:
+    step_idx = context.columns.index(step_header)
+    diff_idx = context.columns.index(diff_label)
+    example_rows = [
+        [context.table_rows[i][step_idx], context.table_rows[i][diff_idx]]
+        for i in range(context.example_count)
+    ]
+    target_row = [
+        context.table_rows["target"][step_idx],
+        context.table_rows["target"][diff_idx],
+    ]
+    return _render_compact_table([step_header, diff_label], example_rows, target_row)
+
+
+def build_formula_section(final_formula: str) -> str:
+    return f"### Final Formula\n```text\nout = {final_formula}\n```"
 
 
 def request_step_analysis(
@@ -157,19 +201,6 @@ def apply_step_and_update_trace(
     return step_header, diff_label
 
 
-def request_final_summary(client: ollama.Client, model: str, truth_table: str) -> str:
-    response = client.chat(
-        model=model,
-        think="medium",
-        messages=[
-            {"role": "system", "content": CONCLUSION_SYSTEM_PROMPT},
-            {"role": "user", "content": build_final_summary_prompt(truth_table)},
-        ],
-        options=CHAT_OPTIONS,
-    )
-    return response["message"]["content"].strip()
-
-
 def build_target_calculation_section(
     context: TraceContext,
     question_in: str,
@@ -178,13 +209,11 @@ def build_target_calculation_section(
 ) -> str:
     lines = [
         "### 3. Target Calculation",
-        "Based on the patterns observed, we can derive the final transformation formula:",
+        render_bit_order_ruler(),
         f"```\nout = {final_formula}\n```",
-        "#### Applying formula to target step by step:",
         f"target = `{question_in}`",
     ]
     lines.extend(f"- {step}" for step in context.target_calculation_steps)
-    lines.append("**Final result:**")
     lines.append(f"\\boxed{{{target_out}}}")
     return "\n".join(lines)
 
@@ -192,44 +221,54 @@ def build_target_calculation_section(
 def generate_cot(problem: dict, model: str) -> str:
     context = prepare_problem_context(problem)
     v7_steps = problem["v7_steps"]
+    client = ollama.Client()
+
+    first_step = v7_steps[0]
+    pending_step_analysis = request_step_analysis(
+        client,
+        model,
+        render_truth_table(context),
+        first_step["label"],
+        first_step["expression"],
+    )
 
     cot = (
         "### Target Problem\n"
         "Given the transformation patterns below, let's calculate the output for target input: "
-        f"`{context.question_in}`\n\n"
+        f"{context.question_in}\n\n"
         "### 1. Initial State\n"
-        "Let's analyze the initial state of the truth table. We have the input values and the corresponding output values."
+        f"{render_bit_order_ruler()}\n"
     )
-    cot += render_truth_table(context) + "\n\n"
-
-    client = ollama.Client()
+    cot += render_initial_cot_table(context) + "\n\n"
+    cot += f"{pending_step_analysis}\n\n"
 
     for step_idx, step in enumerate(v7_steps):
         step_label = step["label"]
         step_expr = step["expression"]
-        truth_table = render_truth_table(context)
+        step_header, diff_label = apply_step_and_update_trace(
+            context, step_label, step_expr
+        )
 
-        cot += f"{request_step_analysis(client, model, truth_table, step_label, step_expr)}\n\n"
-        if step_idx == 0:
-            cot += "### 2. Iterative Observations, Comparisons and Deductions\n\n"
-        else:
-            cot += "---\n\n"
-
-        definition = get_operator_definition(step_expr)
-        step_header, _ = apply_step_and_update_trace(context, step_label, step_expr)
         cot += f"#### {step_header}\n\n"
-        cot += f"Let's try the operation `{step_expr}`.\n{definition}\n\n"
-        cot += render_truth_table(context) + "\n\n"
+        cot += render_step_result_table(context, step_header, diff_label) + "\n\n"
 
-    final_truth_table = render_truth_table(context)
-    conclusion_text = request_final_summary(client, model, final_truth_table)
-    cot += f"### Final Analytical Summary\n\n{conclusion_text}\n\n"
+        if step_idx < len(v7_steps) - 1:
+            next_step = v7_steps[step_idx + 1]
+            next_step_analysis = request_step_analysis(
+                client,
+                model,
+                render_truth_table(context),
+                next_step["label"],
+                next_step["expression"],
+            )
+            cot += f"{next_step_analysis}\n\n"
 
     last_step_label = v7_steps[-1]["label"]
     final_formula = expand_formula(
         context.step_mapping[last_step_label], context.step_mapping
     )
     target_out = context.table_rows["target"][-2]
+    cot += build_formula_section(final_formula) + "\n\n"
     cot += build_target_calculation_section(
         context,
         context.question_in,

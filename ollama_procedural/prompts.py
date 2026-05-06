@@ -29,7 +29,6 @@ def _load_operator_definitions() -> dict[str, str]:
 
 
 SYSTEM_PROMPT = _load_text("system_prompt.md")
-CONCLUSION_SYSTEM_PROMPT = _load_text("conclusion_prompt.md")
 STEP_PROMPT_TEMPLATE = _load_text("step_prompt.md")
 
 
@@ -47,18 +46,12 @@ def get_operator_definition(expr: str) -> str:
 
 def build_prompt(truth_table: str, target_step_label: str, target_expr: str) -> str:
     definition = get_operator_definition(target_expr)
-    definition_section = f"{definition}\n\n" if definition else ""
+    definition_section = (
+        f"### Relevant Operator Definition\n\n{definition}\n\n" if definition else ""
+    )
     return STEP_PROMPT_TEMPLATE.format(
         truth_table=truth_table,
         target_step_label=target_step_label,
         target_expr=target_expr,
         definition_section=definition_section,
     )
-
-
-def build_final_summary_prompt(truth_table: str) -> str:
-    return f"""The bit-manipulation trace is now complete. Here is the final truth table:
-
-{truth_table}
-
-Please provide a final analytical summary and verification that the solution has been correctly found."""
