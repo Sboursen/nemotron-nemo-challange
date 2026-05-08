@@ -102,7 +102,7 @@ Why: helps curriculum and data policy without contaminating labels.
 
 Synthetic investigator entrypoint used by `hardness.py`:
 
-- `investigators/bit_replacement_self_seeded_early_stop_synth.py`
+- `investigators/bit_manipulation/solver.py`
 
 ## Outputs
 

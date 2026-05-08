@@ -102,22 +102,22 @@ def test_build_dataset_writes_expected_row_shape(tmp_path: Path) -> None:
         )
     )
 
-    solver_log_jsonl = tmp_path / "per_problem.jsonl"
+    solver_log_jsonl = tmp_path / "problems.jsonl"
     solver_log_jsonl.write_text(
         "\n".join(
             [
                 json.dumps(
                     {
                         "id": "b",
-                        "v7_chosen_formula": "AND(SHR6(IN),REV(IN))",
-                        "v7_correct": True,
+                        "chosen_formula": "AND(SHR6(IN),REV(IN))",
+                        "correct": True,
                     }
                 ),
                 json.dumps(
                     {
                         "id": "a",
-                        "v7_chosen_formula": "CHOICE(SHL1(IN),SHR1(IN),ROTL2(IN))",
-                        "v7_correct": False,
+                        "chosen_formula": "CHOICE(SHL1(IN),SHR1(IN),ROTL2(IN))",
+                        "correct": False,
                     }
                 ),
             ]

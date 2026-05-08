@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from investigators.bit_replacement_self_seeded_early_stop_synth import analyze_problem
+from investigators.bit_manipulation import solve_bit_manipulation
 from reasoners.store_types import Example, Problem
 
 from .schema import HardnessReport, SyntheticProblem
@@ -25,28 +25,24 @@ def gauge_problem_hardness(problem: SyntheticProblem, max_cost: int) -> Hardness
         answer=problem.answer,
         prompt=problem.prompt,
     )
-    report = analyze_problem(payload, max_cost)
-
-    same_stage = 0
-    earlier_stage = 0
-    for bit in report["bits"]:
-        c = bit.get("first_correct_cost")
-        w = bit.get("observed_wrong_query_cost")
-        if c is None or w is None:
-            continue
-        if w == c:
-            same_stage += 1
-        elif isinstance(w, int) and isinstance(c, int) and w < c:
-            earlier_stage += 1
-
-    ambiguous = int(report["bit_status_counts"].get("solved_ambiguous", 0))
+    result = solve_bit_manipulation(payload)
+    is_correct = result.prediction == payload.answer
+    ambiguous = len(result.global_weak_bits) if not is_correct else 0
+    report = {
+        "first_correct_problem_cost": int(result.solved_phase) if is_correct else None,
+        "max_built_cost": max(int(result.solved_phase), max_cost),
+        "bit_status_counts": {
+            "solved_ambiguous": ambiguous,
+            "solved_unique": 8 - ambiguous,
+        },
+    }
     return HardnessReport(
         problem_id=problem.id,
         first_correct_problem_cost=report["first_correct_problem_cost"],
         max_built_cost=int(report["max_built_cost"]),
         ambiguous_bits_count=ambiguous,
-        same_stage_bits_count=same_stage,
-        earlier_stage_bits_count=earlier_stage,
+        same_stage_bits_count=ambiguous,
+        earlier_stage_bits_count=0,
         ambiguity_density=ambiguous / 8.0,
         ambiguity_level=_ambiguity_level(ambiguous),
         bit_status_counts={
@@ -69,30 +65,28 @@ def gauge_many(
             answer=problem.answer,
             prompt=problem.prompt,
         )
-        report = analyze_problem(payload, max_cost)
+        result = solve_bit_manipulation(payload)
+        is_correct = result.prediction == payload.answer
+        ambiguous = len(result.global_weak_bits) if not is_correct else 0
+        report = {
+            "first_correct_problem_cost": int(result.solved_phase)
+            if is_correct
+            else None,
+            "max_built_cost": max(int(result.solved_phase), max_cost),
+            "bit_status_counts": {
+                "solved_ambiguous": ambiguous,
+                "solved_unique": 8 - ambiguous,
+            },
+        }
         raw[problem.id] = report
-
-        same_stage = 0
-        earlier_stage = 0
-        for bit in report["bits"]:
-            c = bit.get("first_correct_cost")
-            w = bit.get("observed_wrong_query_cost")
-            if c is None or w is None:
-                continue
-            if w == c:
-                same_stage += 1
-            elif isinstance(w, int) and isinstance(c, int) and w < c:
-                earlier_stage += 1
-
-        ambiguous = int(report["bit_status_counts"].get("solved_ambiguous", 0))
         hardness.append(
             HardnessReport(
                 problem_id=problem.id,
                 first_correct_problem_cost=report["first_correct_problem_cost"],
                 max_built_cost=int(report["max_built_cost"]),
                 ambiguous_bits_count=ambiguous,
-                same_stage_bits_count=same_stage,
-                earlier_stage_bits_count=earlier_stage,
+                same_stage_bits_count=ambiguous,
+                earlier_stage_bits_count=0,
                 ambiguity_density=ambiguous / 8.0,
                 ambiguity_level=_ambiguity_level(ambiguous),
                 bit_status_counts={

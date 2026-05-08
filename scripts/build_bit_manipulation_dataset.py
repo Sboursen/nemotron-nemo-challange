@@ -10,11 +10,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROBLEMS_DIR = REPO_ROOT / "problems"
 DEFAULT_SOLVER_LOG_JSONL = (
     REPO_ROOT
-    / "logs"
-    / "bit_manipulation_procedural_next_v7_compare"
-    / "20260429-132559-400688-no_v6_rerun"
-    / "raw"
-    / "per_problem.jsonl"
+    / "investigations"
+    / "bit_manipulation"
+    / "20260429-132559-400688"
+    / "problems.jsonl"
 )
 DEFAULT_OUTPUT_JSONL = REPO_ROOT / "reasoning" / "bit_manipulation" / "problems.jsonl"
 EXPECTED_ROW_COUNT = 1602
@@ -327,7 +326,7 @@ def build_dataset(
     for problem_id in sorted(problem_rows):
         problem = problem_rows[problem_id]
         solver = solver_rows[problem_id]
-        normalized_formula = normalize_formula(str(solver["v7_chosen_formula"]))
+        normalized_formula = normalize_formula(str(solver["chosen_formula"]))
         formula_node = parse_formula(normalized_formula)
         steps = build_execution_steps(formula_node)
         rows.append(
@@ -341,7 +340,7 @@ def build_dataset(
                     {"label": step.label, "expression": step.expression}
                     for step in steps
                 ],
-                "v7_correct": solver["v7_correct"],
+                "v7_correct": solver["correct"],
             }
         )
 

@@ -3,15 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from reasoners.bit_manipulation_procedural import (
-    solve_bit_manipulation_procedural_next_v7,
-)
-from reasoners.bit_manipulation_procedural import (
-    solve_bit_manipulation_procedural_next_v7_batch,
-)
-from reasoners.bit_manipulation_procedural.solver_next_v7 import _phase1_meta
+from investigators.bit_manipulation.solver import _phase1_base_ops_int
+from investigators.bit_manipulation.solver import _phase1_meta
+from investigators.bit_manipulation.solver import solve_bit_manipulation
+from investigators.bit_manipulation.solver import solve_bit_manipulation_batch
+from investigators.bit_manipulation.solver import solve_bit_manipulation_with_trace
 from reasoners.store_types import Example, Problem
 
 
@@ -67,13 +65,23 @@ def _build_problem(
     )
 
 
-def test_next_v7_phase1_omits_ones() -> None:
+def test_phase1_omits_pruned_base_ops() -> None:
+    base_names = {name for name, _, _ in _phase1_base_ops_int()}
     meta = _phase1_meta()
 
-    assert "ONES" not in meta.names
+    for name in (
+        "ZERO",
+        "ONES",
+        "NOT(ZERO)",
+        "NOT(ONES)",
+        "REV",
+        "NOT(REV(IN))",
+    ):
+        assert name not in base_names
+        assert name not in meta.names
 
 
-def test_next_v7_has_expanded_public_headers() -> None:
+def test_has_expanded_public_headers() -> None:
     problem = _build_problem(
         problem_id="procedural-next-v7-header-contract",
         rule=lambda bits: _bits_xor(bits, "00110101"),
@@ -81,7 +89,7 @@ def test_next_v7_has_expanded_public_headers() -> None:
         inputs=("00101100", "10001111", "11101011", "01101101"),
     )
 
-    result = solve_bit_manipulation_procedural_next_v7(problem)
+    result = solve_bit_manipulation(problem, with_trace=True)
 
     assert result.trace is not None
     expected_headers = (
@@ -100,9 +108,9 @@ def test_next_v7_has_expanded_public_headers() -> None:
         last_index = idx
 
 
-def test_next_v7_nested_binary_exact() -> None:
+def test_nested_binary_exact() -> None:
     def _rule(bits: str) -> str:
-        return _bits_xor(_rev(bits), _bits_and(_rotl(bits, 1), _shr(bits, 2)))
+        return _bits_xor(_rotl(bits, 3), _bits_and(_rotl(bits, 1), _shr(bits, 2)))
 
     problem = _build_problem(
         problem_id="procedural-next-v7-nested-binary",
@@ -119,7 +127,7 @@ def test_next_v7_nested_binary_exact() -> None:
         ),
     )
 
-    result = solve_bit_manipulation_procedural_next_v7(problem)
+    result = solve_bit_manipulation(problem)
 
     assert result.prediction == problem.answer
     assert result.mode == "global_base_op"
@@ -127,9 +135,12 @@ def test_next_v7_nested_binary_exact() -> None:
     assert result.chosen_formula is not None
 
 
-def test_next_v7_residual_exact() -> None:
+def test_residual_exact() -> None:
     def _rule(bits: str) -> str:
-        base = _bits_and(_bits_or(_shl(bits, 2), _shr(bits, 1)), _bits_xor(_shl(bits, 2), _shr(bits, 3)))
+        base = _bits_and(
+            _bits_or(_shl(bits, 2), _shr(bits, 1)),
+            _bits_xor(_shl(bits, 2), _shr(bits, 3)),
+        )
         return _bits_xor(base, _bit_not(_rotl(bits, 7)))
 
     problem = _build_problem(
@@ -147,7 +158,7 @@ def test_next_v7_residual_exact() -> None:
         ),
     )
 
-    result = solve_bit_manipulation_procedural_next_v7(problem)
+    result = solve_bit_manipulation(problem, with_trace=True)
 
     assert result.prediction == problem.answer
     assert result.mode == "conditional_residual"
@@ -159,7 +170,7 @@ def test_next_v7_residual_exact() -> None:
     assert "ROTL7" in result.chosen_formula
 
 
-def test_next_v7_ternary_before_nested() -> None:
+def test_ternary_before_nested() -> None:
     problem = _build_problem(
         problem_id="procedural-next-v7-ternary-last",
         rule=lambda bits: _bits_choice(_shl(bits, 1), _shr(bits, 1), _rotl(bits, 2)),
@@ -167,7 +178,7 @@ def test_next_v7_ternary_before_nested() -> None:
         inputs=("00101100", "10001111", "11101011", "01101101", "11111101"),
     )
 
-    result = solve_bit_manipulation_procedural_next_v7(problem)
+    result = solve_bit_manipulation(problem)
 
     assert result.prediction == problem.answer
     assert result.mode == "global_base_op"
@@ -175,17 +186,20 @@ def test_next_v7_ternary_before_nested() -> None:
     assert result.chosen_formula is not None
 
 
-def test_next_v7_batch_api_preserves_order() -> None:
+def test_batch_api_preserves_order() -> None:
     p1 = _build_problem(
         problem_id="procedural-next-v7-batch-1",
-        rule=_rev,
+        rule=lambda bits: _rotl(bits, 2),
         question="01000110",
         inputs=("00101100", "10001111", "11101011", "01101101"),
     )
     p2 = _build_problem(
         problem_id="procedural-next-v7-batch-2",
         rule=lambda bits: _bits_xor(
-            _bits_and(_bits_or(_shl(bits, 2), _shr(bits, 1)), _bits_xor(_shl(bits, 2), _shr(bits, 3))),
+            _bits_and(
+                _bits_or(_shl(bits, 2), _shr(bits, 1)),
+                _bits_xor(_shl(bits, 2), _shr(bits, 3)),
+            ),
             _bit_not(_rotl(bits, 7)),
         ),
         question="11110000",
@@ -200,14 +214,72 @@ def test_next_v7_batch_api_preserves_order() -> None:
         ),
     )
 
-    batch_results = solve_bit_manipulation_procedural_next_v7_batch([p1, p2])
-    single_1 = solve_bit_manipulation_procedural_next_v7(p1)
-    single_2 = solve_bit_manipulation_procedural_next_v7(p2)
+    batch_results = solve_bit_manipulation_batch([p1, p2])
+    single_1 = solve_bit_manipulation(p1)
+    single_2 = solve_bit_manipulation(p2)
 
     assert len(batch_results) == 2
     assert batch_results[0].prediction == single_1.prediction
+    assert batch_results[0].trace is None
     assert batch_results[0].mode == single_1.mode
     assert batch_results[0].solved_phase == single_1.solved_phase
     assert batch_results[1].prediction == single_2.prediction
+    assert batch_results[1].trace is None
     assert batch_results[1].mode == single_2.mode
     assert batch_results[1].solved_phase == single_2.solved_phase
+
+
+def test_trace_wrapper_returns_boxed_trace() -> None:
+    problem = _build_problem(
+        problem_id="procedural-next-v7-trace-wrapper",
+        rule=lambda bits: _rotl(bits, 2),
+        question="01000110",
+        inputs=("00101100", "10001111", "11101011", "01101101"),
+    )
+
+    trace = solve_bit_manipulation_with_trace(problem)
+
+    assert trace is not None
+    assert "[PHASE 1: BASE OPS SEARCH]" in trace
+    assert "\\boxed{" in trace
+
+
+def test_batch_phase_progress_callback_reports_each_phase() -> None:
+    p1 = _build_problem(
+        problem_id="procedural-next-v7-progress-1",
+        rule=lambda bits: _rotl(bits, 2),
+        question="01000110",
+        inputs=("00101100", "10001111", "11101011", "01101101"),
+    )
+    p2 = _build_problem(
+        problem_id="procedural-next-v7-progress-2",
+        rule=lambda bits: _bits_xor(
+            _bits_and(
+                _bits_or(_shl(bits, 2), _shr(bits, 1)),
+                _bits_xor(_shl(bits, 2), _shr(bits, 3)),
+            ),
+            _bit_not(_rotl(bits, 7)),
+        ),
+        question="11110000",
+        inputs=(
+            "00101100",
+            "10001111",
+            "11101011",
+            "01101101",
+            "11111101",
+            "11111001",
+            "11011000",
+        ),
+    )
+
+    progress = []
+    batch_results = solve_bit_manipulation_batch(
+        [p1, p2],
+        phase_progress_callback=progress.append,
+    )
+
+    assert len(batch_results) == 2
+    assert [item.phase for item in progress] == [1, 2, 3, 4, 5]
+    assert all(item.elapsed_seconds >= 0.0 for item in progress)
+    assert progress[-1].cumulative_solved == 2
+    assert progress[-1].remaining == 0

@@ -1,36 +1,288 @@
-"""NumPy-batched next-track procedural solver v7 for 8-bit tasks.
+"""Self-contained v7 brute-force solver for 8-bit bit-manipulation tasks.
 
-v7 removes affine search, drops ONES from phase 1, keeps ternary search before
-nested-binary search, and leaves residual analysis after both.
+This is the only retained bit-manipulation solver lineage. It keeps the v7
+search order and exact-match behavior, but no longer depends on the deleted
+procedural solver stack.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import combinations_with_replacement, product
+import time
 from typing import Optional
 
 import numpy as np
 
-from reasoners.bit_manipulation_procedural.solver import ProceduralResult
-from reasoners.bit_manipulation_procedural.solver_next_v2 import (
-    MASK8,
-    N_BITS,
-    _append_debug,
-    _debug_preview,
-    _expr_for_input,
-    _expr_for_target,
-    _int_to_bits,
-    _phase1_base_ops_int,
-)
-from reasoners.bit_manipulation_procedural.solver_next_v5 import (
-    _INF_SCORE,
-    _State,
-    _build_buckets,
-    _evaluate_phase2,
-)
 from reasoners.store_types import Problem
+
+N_BITS = 8
+MASK8 = (1 << N_BITS) - 1
+_INF_SCORE = np.int64(1 << 60)
+
+IntTransform = tuple[str, Callable[[int], int], int]
+PhaseProgressCallback = Callable[["PhaseProgress"], None]
+
+
+@dataclass(frozen=True)
+class BitManipulationResult:
+    trace: Optional[str]
+    prediction: str
+    mode: str
+    local_weak_bits: tuple[int, ...] = ()
+    global_weak_bits: tuple[int, ...] = ()
+    survivors: tuple[str, ...] = ()
+    chosen_formula: Optional[str] = None
+    solved_phase: int = 0
+
+
+@dataclass
+class _State:
+    target_bits: str
+    solved_phase: int = 0
+    mode: str = "unsolved"
+    prediction: str = ""
+    chosen_formula: Optional[str] = None
+    chosen_base_name: str = ""
+    chosen_base_target: int = 0
+    chosen_mask: int = 0
+    chosen_template_name: str = ""
+    chosen_template_target: int = 0
+    survivors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Bucket:
+    problem_indices: tuple[int, ...]
+    inputs: np.ndarray
+    outputs: np.ndarray
+    targets: np.ndarray
+
+
+@dataclass(frozen=True)
+class PhaseProgress:
+    phase: int
+    phase_label: str
+    elapsed_seconds: float
+    solved_at_phase: int
+    cumulative_solved: int
+    remaining: int
+    total: int
+
+
+@dataclass
+class _BucketWork:
+    bucket: _Bucket
+    phase1_outputs: np.ndarray | None = None
+    phase1_targets: np.ndarray | None = None
+    active_after_phase1: np.ndarray | None = None
+    phase2_outputs: np.ndarray | None = None
+    phase2_targets: np.ndarray | None = None
+    active_after_phase2: np.ndarray | None = None
+    unresolved_after_phase3: np.ndarray | None = None
+    expected_rows: np.ndarray | None = None
+    unresolved_phase2_pos: np.ndarray | None = None
+    p1_candidates_by_problem: list[list[_Candidate]] | None = None
+    p2_candidates_by_problem: list[list[_Candidate]] | None = None
+    p1_template_maps: list[dict[bytes, list[_Candidate]]] | None = None
+    p2_template_maps: list[dict[bytes, list[_Candidate]]] | None = None
+    p1_template_arrays: list[np.ndarray] | None = None
+    p2_template_arrays: list[np.ndarray] | None = None
+    unresolved_after_phase4: list[int] | None = None
+    unresolved_positions_after_phase4: list[int] | None = None
+    best_phase5_scores: list[tuple[int, int, str] | None] | None = None
+    best_phase5_choices: list[tuple[str, int, _Candidate] | None] | None = None
+
+
+def _is_bits8(value: str) -> bool:
+    return len(value) == N_BITS and all(ch in {"0", "1"} for ch in value)
+
+
+def _append_debug(lines: list[str], debug: bool, message: str) -> None:
+    if debug:
+        lines.append(f"DEBUG: {message}")
+
+
+def _debug_preview(values: tuple[str, ...], limit: int = 12) -> str:
+    if len(values) <= limit:
+        return str(list(values))
+    shown = list(values[:limit])
+    omitted = len(values) - limit
+    return f"{shown} ... (+{omitted} more)"
+
+
+def _expr_for_input(name: str) -> str:
+    if name in {"IN", "ZERO", "ONES"}:
+        return name
+    if "(IN)" in name:
+        return name
+    return f"{name}(IN)"
+
+
+def _expr_for_target(name: str) -> str:
+    if name == "IN":
+        return "TARGET"
+    if name in {"ZERO", "ONES"}:
+        return name
+    return name.replace("IN", "TARGET")
+
+
+def _int_to_bits(value: int) -> str:
+    return format(value & MASK8, "08b")
+
+
+def _not_int(value: int) -> int:
+    return (~value) & MASK8
+
+
+def _shl_int(value: int, k: int) -> int:
+    if k == 0:
+        return value & MASK8
+    return (value << k) & MASK8
+
+
+def _shr_int(value: int, k: int) -> int:
+    if k == 0:
+        return value & MASK8
+    return (value >> k) & MASK8
+
+
+def _rotl_int(value: int, k: int) -> int:
+    if k == 0:
+        return value & MASK8
+    s = k % N_BITS
+    return ((value << s) | (value >> (N_BITS - s))) & MASK8
+
+
+def _rev_int(value: int) -> int:
+    value &= MASK8
+    value = ((value & 0xF0) >> 4) | ((value & 0x0F) << 4)
+    value = ((value & 0xCC) >> 2) | ((value & 0x33) << 2)
+    value = ((value & 0xAA) >> 1) | ((value & 0x55) << 1)
+    return value
+
+
+@lru_cache(maxsize=1)
+def _unary_seed_ops_int() -> list[IntTransform]:
+    unary: list[IntTransform] = [
+        ("IN", lambda value: value & MASK8, 0),
+    ]
+
+    for k in range(1, N_BITS):
+        unary.append((f"SHL{k}", lambda value, kk=k: _shl_int(value, kk), 1 + k))
+    for k in range(1, N_BITS):
+        unary.append((f"SHR{k}", lambda value, kk=k: _shr_int(value, kk), 1 + k))
+    for k in range(1, N_BITS):
+        unary.append((f"ROTL{k}", lambda value, kk=k: _rotl_int(value, kk), 1 + k))
+    return unary
+
+
+@lru_cache(maxsize=1)
+def _phase1_base_ops_int() -> list[IntTransform]:
+    unary = _unary_seed_ops_int()
+    ops = list(unary)
+    for name, fn, complexity in unary:
+        ops.append(
+            (
+                f"NOT({_expr_for_input(name)})",
+                lambda value, inner_fn=fn: _not_int(inner_fn(value)),
+                complexity + 1,
+            )
+        )
+    return ops
+
+
+def _build_buckets(problems: list[Problem]) -> tuple[list[_Bucket], list[_State]]:
+    states: list[_State] = [_State(target_bits="") for _ in problems]
+    grouped: dict[int, list[tuple[int, Problem]]] = {}
+
+    for idx, problem in enumerate(problems):
+        examples = problem.examples
+        if not examples:
+            states[idx] = _State(target_bits="", mode="invalid")
+            continue
+
+        inputs = [str(ex.input_value).strip() for ex in examples]
+        outputs = [str(ex.output_value).strip() for ex in examples]
+        target = str(problem.question).strip()
+        if any(not _is_bits8(bits) for bits in inputs + outputs) or not _is_bits8(
+            target
+        ):
+            states[idx] = _State(target_bits=target, mode="invalid")
+            continue
+
+        states[idx] = _State(target_bits=target)
+        grouped.setdefault(len(examples), []).append((idx, problem))
+
+    buckets: list[_Bucket] = []
+    for example_count in sorted(grouped):
+        rows = grouped[example_count]
+        problem_indices = tuple(idx for idx, _ in rows)
+        inputs = np.array(
+            [
+                [_bits_to_int(str(ex.input_value).strip()) for ex in problem.examples]
+                for _, problem in rows
+            ],
+            dtype=np.uint8,
+        )
+        outputs = np.array(
+            [
+                [_bits_to_int(str(ex.output_value).strip()) for ex in problem.examples]
+                for _, problem in rows
+            ],
+            dtype=np.uint8,
+        )
+        targets = np.array(
+            [_bits_to_int(str(problem.question).strip()) for _, problem in rows],
+            dtype=np.uint8,
+        )
+        buckets.append(
+            _Bucket(
+                problem_indices=problem_indices,
+                inputs=inputs,
+                outputs=outputs,
+                targets=targets,
+            )
+        )
+
+    return buckets, states
+
+
+def _evaluate_phase2(
+    phase1_outputs: np.ndarray,
+    phase1_targets: np.ndarray,
+    meta: _Phase2Meta,
+) -> tuple[np.ndarray, np.ndarray]:
+    n_candidates = len(meta.names)
+    n_problems = phase1_outputs.shape[1]
+    n_examples = phase1_outputs.shape[2]
+
+    out = np.empty((n_candidates, n_problems, n_examples), dtype=np.uint8)
+    tgt = np.empty((n_candidates, n_problems), dtype=np.uint8)
+
+    for op_code in (0, 1, 2):
+        selected = np.where(meta.op_codes == op_code)[0]
+        if selected.size == 0:
+            continue
+        left = phase1_outputs[meta.left_idx[selected]]
+        right = phase1_outputs[meta.right_idx[selected]]
+        left_targets = phase1_targets[meta.left_idx[selected]]
+        right_targets = phase1_targets[meta.right_idx[selected]]
+
+        if op_code == 0:
+            out[selected] = np.bitwise_xor(left, right)
+            tgt[selected] = np.bitwise_xor(left_targets, right_targets)
+        elif op_code == 1:
+            out[selected] = np.bitwise_and(left, right)
+            tgt[selected] = np.bitwise_and(left_targets, right_targets)
+        else:
+            out[selected] = np.bitwise_or(left, right)
+            tgt[selected] = np.bitwise_or(left_targets, right_targets)
+
+    return out, tgt
+
 
 PHASE_HEADERS = (
     "[PHASE 1: BASE OPS SEARCH]",
@@ -110,7 +362,7 @@ def _rank_array(values: tuple[str, ...]) -> np.ndarray:
 
 @lru_cache(maxsize=1)
 def _phase1_meta() -> _PhaseMeta:
-    ops = [op for op in _phase1_base_ops_int() if op[0] != "ONES"]
+    ops = _phase1_base_ops_int()
     names = tuple(name for name, _, _ in ops)
     exprs = tuple(_expr_for_input(name) for name in names)
     complexities = np.array([complexity for _, _, complexity in ops], dtype=np.int64)
@@ -474,7 +726,9 @@ def _collect_nested_candidates_for_problem(
 
         left_values = np.stack([cand.values for cand in left_chunk], axis=0)
         right_values = np.stack([cand.values for cand in right_chunk], axis=0)
-        left_targets = np.array([cand.target_out for cand in left_chunk], dtype=np.uint8)
+        left_targets = np.array(
+            [cand.target_out for cand in left_chunk], dtype=np.uint8
+        )
         right_targets = np.array(
             [cand.target_out for cand in right_chunk], dtype=np.uint8
         )
@@ -574,14 +828,20 @@ def _solve_residual_for_problem(
                 continue
             for template in candidates:
                 formula = f"{base.expr} XOR {template.expr}"
-                score = (family_order, base.complexity + template.complexity + 2, formula)
+                score = (
+                    family_order,
+                    base.complexity + template.complexity + 2,
+                    formula,
+                )
                 if best_score is None or score < best_score:
                     best_score = score
                     best_choice = (base, template)
 
     if best_choice is None:
         return None, 0
-    return best_choice, len(nested_candidates) + len(phase1_candidates) + len(phase2_candidates)
+    return best_choice, len(nested_candidates) + len(phase1_candidates) + len(
+        phase2_candidates
+    )
 
 
 def _evaluate_ternary_chunk(
@@ -635,6 +895,41 @@ def _evaluate_ternary_chunk(
     return out, tgt
 
 
+def _phase_progress_label(phase: int) -> str:
+    return (
+        "phase1_base"
+        if phase == 1
+        else "phase2_binary"
+        if phase == 2
+        else "phase3_ternary"
+        if phase == 3
+        else "phase4_nested_binary"
+        if phase == 4
+        else "phase5_residual"
+    )
+
+
+def _build_phase_progress(
+    states: list[_State],
+    *,
+    phase: int,
+    elapsed_seconds: float,
+) -> PhaseProgress:
+    solved_at_phase = sum(1 for state in states if state.solved_phase == phase)
+    cumulative_solved = sum(1 for state in states if 1 <= state.solved_phase <= phase)
+    remaining = sum(1 for state in states if state.mode not in {"invalid"} and state.solved_phase == 0)
+    total = sum(1 for state in states if state.mode != "invalid")
+    return PhaseProgress(
+        phase=phase,
+        phase_label=_phase_progress_label(phase),
+        elapsed_seconds=elapsed_seconds,
+        solved_at_phase=solved_at_phase,
+        cumulative_solved=cumulative_solved,
+        remaining=remaining,
+        total=total,
+    )
+
+
 def _build_trace(
     state: _State,
     *,
@@ -651,7 +946,9 @@ def _build_trace(
 
     lines.append(PHASE_HEADERS[0])
     if state.solved_phase == 1:
-        lines.append(f"Result: Operation {state.chosen_base_name} matches all examples.")
+        lines.append(
+            f"Result: Operation {state.chosen_base_name} matches all examples."
+        )
         _append_debug(lines, debug, f"phase1_candidate_count={phase_counts[0]}")
         _append_debug(
             lines, debug, f"phase1_survivors={_debug_preview(state.survivors)}"
@@ -665,7 +962,9 @@ def _build_trace(
     if state.solved_phase == 1:
         lines.append("Skipped: exact earlier-phase rule already found.")
     elif state.solved_phase == 2:
-        lines.append(f"Result: Operation {state.chosen_base_name} matches all examples.")
+        lines.append(
+            f"Result: Operation {state.chosen_base_name} matches all examples."
+        )
         _append_debug(lines, debug, f"phase2_candidate_count={phase_counts[1]}")
         _append_debug(
             lines, debug, f"phase2_survivors={_debug_preview(state.survivors)}"
@@ -679,7 +978,9 @@ def _build_trace(
     if state.solved_phase in {1, 2}:
         lines.append("Skipped: exact earlier-phase rule already found.")
     elif state.solved_phase == 3:
-        lines.append(f"Result: Operation {state.chosen_base_name} matches all examples.")
+        lines.append(
+            f"Result: Operation {state.chosen_base_name} matches all examples."
+        )
         _append_debug(lines, debug, f"phase3_candidate_count={phase_counts[2]}")
         _append_debug(
             lines, debug, f"phase3_survivors={_debug_preview(state.survivors)}"
@@ -693,7 +994,9 @@ def _build_trace(
     if state.solved_phase in {1, 2, 3}:
         lines.append("Skipped: exact earlier-phase rule already found.")
     elif state.solved_phase == 4:
-        lines.append(f"Result: Operation {state.chosen_base_name} matches all examples.")
+        lines.append(
+            f"Result: Operation {state.chosen_base_name} matches all examples."
+        )
         _append_debug(lines, debug, f"phase4_candidate_count={phase4_candidate_count}")
         _append_debug(
             lines, debug, f"phase4_survivors={_debug_preview(state.survivors)}"
@@ -761,37 +1064,41 @@ def _build_trace(
     return "\n".join(lines)
 
 
-def solve_bit_manipulation_procedural_next_v7_batch(
+def solve_bit_manipulation_batch(
     problems: list[Problem],
     *,
+    with_trace: bool = False,
     debug: bool = False,
-) -> list[ProceduralResult]:
+    phase_progress_callback: PhaseProgressCallback | None = None,
+) -> list[BitManipulationResult]:
     if not problems:
         return []
 
     buckets, states = _build_buckets(problems)
+    bucket_work = [_BucketWork(bucket=bucket) for bucket in buckets]
     p1 = _phase1_meta()
     p2 = _phase2_meta()
     p3 = _ternary_meta()
 
     phase4_candidate_counts: dict[int, int] = {}
     phase5_candidate_counts: dict[int, int] = {}
-    for bucket in buckets:
+    phase_start = time.perf_counter()
+    for work in bucket_work:
+        bucket = work.bucket
         y = bucket.outputs
         x = bucket.inputs
         t = bucket.targets
 
-        # Phase 1.
-        phase1_outputs = p1.lut[:, x]
-        phase1_targets = p1.lut[:, t]
+        work.phase1_outputs = p1.lut[:, x]
+        work.phase1_targets = p1.lut[:, t]
         exact1, exact_idx1, exact_target1 = _select_exact(
-            exact_mask=np.all(phase1_outputs == y[None, :, :], axis=2),
-            targets=phase1_targets,
+            exact_mask=np.all(work.phase1_outputs == y[None, :, :], axis=2),
+            targets=work.phase1_targets,
             complexities=p1.complexities,
             ranks=p1.name_ranks,
         )
         active = np.arange(len(bucket.problem_indices), dtype=np.int32)
-        active = _apply_exact_winners(
+        work.active_after_phase1 = _apply_exact_winners(
             states=states,
             bucket_problem_indices=bucket.problem_indices,
             active_local_indices=active,
@@ -802,26 +1109,42 @@ def solve_bit_manipulation_procedural_next_v7_batch(
             exact_idx=exact_idx1[active],
             exact_target=exact_target1[active],
         )
-        if active.size == 0:
+    if phase_progress_callback is not None:
+        phase_progress_callback(
+            _build_phase_progress(
+                states,
+                phase=1,
+                elapsed_seconds=time.perf_counter() - phase_start,
+            )
+        )
+
+    phase_start = time.perf_counter()
+    for work in bucket_work:
+        active = work.active_after_phase1
+        if active is None or active.size == 0:
+            work.active_after_phase2 = np.array([], dtype=np.int32)
             continue
 
-        # Phase 2.
-        phase1_active_outputs = phase1_outputs[:, active, :]
-        phase1_active_targets = phase1_targets[:, active]
-        phase2_outputs, phase2_targets = _evaluate_phase2(
+        assert work.phase1_outputs is not None
+        assert work.phase1_targets is not None
+        phase1_active_outputs = work.phase1_outputs[:, active, :]
+        phase1_active_targets = work.phase1_targets[:, active]
+        work.phase2_outputs, work.phase2_targets = _evaluate_phase2(
             phase1_outputs=phase1_active_outputs,
             phase1_targets=phase1_active_targets,
             meta=p2,
         )
         exact2, exact_idx2, exact_target2 = _select_exact(
-            exact_mask=np.all(phase2_outputs == y[active][None, :, :], axis=2),
-            targets=phase2_targets,
+            exact_mask=np.all(
+                work.phase2_outputs == work.bucket.outputs[active][None, :, :], axis=2
+            ),
+            targets=work.phase2_targets,
             complexities=p2.complexities,
             ranks=p2.name_ranks,
         )
-        active_after_phase2 = _apply_exact_winners(
+        work.active_after_phase2 = _apply_exact_winners(
             states=states,
-            bucket_problem_indices=bucket.problem_indices,
+            bucket_problem_indices=work.bucket.problem_indices,
             active_local_indices=active,
             phase=2,
             names=p2.names,
@@ -830,12 +1153,26 @@ def solve_bit_manipulation_procedural_next_v7_batch(
             exact_idx=exact_idx2,
             exact_target=exact_target2,
         )
-        if active_after_phase2.size == 0:
+    if phase_progress_callback is not None:
+        phase_progress_callback(
+            _build_phase_progress(
+                states,
+                phase=2,
+                elapsed_seconds=time.perf_counter() - phase_start,
+            )
+        )
+
+    phase_start = time.perf_counter()
+    for work in bucket_work:
+        active_after_phase2 = work.active_after_phase2
+        if active_after_phase2 is None or active_after_phase2.size == 0:
+            work.unresolved_after_phase3 = np.array([], dtype=np.int32)
             continue
 
-        # Phase 3: ternary search.
-        phase1_phase3_outputs = phase1_outputs[:, active_after_phase2, :]
-        phase1_phase3_targets = phase1_targets[:, active_after_phase2]
+        assert work.phase1_outputs is not None
+        assert work.phase1_targets is not None
+        phase1_phase3_outputs = work.phase1_outputs[:, active_after_phase2, :]
+        phase1_phase3_targets = work.phase1_targets[:, active_after_phase2]
         sorted_outputs = phase1_phase3_outputs[p3.operand_order]
         sorted_targets = phase1_phase3_targets[p3.operand_order]
 
@@ -855,7 +1192,9 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 c_idx=p3.c_idx[start:end],
             )
 
-            exact3 = np.all(out_chunk == y[active_after_phase2][None, :, :], axis=2)
+            exact3 = np.all(
+                out_chunk == work.bucket.outputs[active_after_phase2][None, :, :], axis=2
+            )
             exact_scores = np.where(
                 exact3,
                 (p3.complexities[start:end] * 1_000_000 + p3.name_ranks[start:end])[
@@ -874,7 +1213,7 @@ def solve_bit_manipulation_procedural_next_v7_batch(
 
         unresolved_after_phase3: list[int] = []
         for local_col, bucket_local_idx in enumerate(active_after_phase2.tolist()):
-            global_problem_idx = bucket.problem_indices[bucket_local_idx]
+            global_problem_idx = work.bucket.problem_indices[bucket_local_idx]
             state = states[global_problem_idx]
             if best_exact_idx[local_col] >= 0:
                 cand_idx = int(best_exact_idx[local_col])
@@ -888,44 +1227,69 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 continue
             unresolved_after_phase3.append(bucket_local_idx)
 
-        if not unresolved_after_phase3:
+        work.unresolved_after_phase3 = np.array(unresolved_after_phase3, dtype=np.int32)
+    if phase_progress_callback is not None:
+        phase_progress_callback(
+            _build_phase_progress(
+                states,
+                phase=3,
+                elapsed_seconds=time.perf_counter() - phase_start,
+            )
+        )
+
+    p1p2_left, p1p2_right, p2p2_left, p2p2_right = _phase4_pair_indices()
+    phase4_total_count = (len(p1p2_left) + len(p2p2_left)) * len(_NESTED_BINARY_OPS)
+    p1_complexities = p1.complexities
+    p2_complexities = p2.complexities
+    pair_chunk_size = 4096
+
+    phase_start = time.perf_counter()
+    for work in bucket_work:
+        unresolved_arr = work.unresolved_after_phase3
+        if unresolved_arr is None or unresolved_arr.size == 0:
+            work.unresolved_after_phase4 = []
+            work.unresolved_positions_after_phase4 = []
             continue
 
-        # Phase 4: bucket-batched nested binary search.
-        unresolved_arr = np.array(unresolved_after_phase3, dtype=np.int32)
+        assert work.active_after_phase1 is not None
+        assert work.phase1_outputs is not None
+        assert work.phase1_targets is not None
+        assert work.phase2_outputs is not None
+        assert work.phase2_targets is not None
+
         phase2_problem_lookup = {
             int(bucket_local_idx): pos
-            for pos, bucket_local_idx in enumerate(active.tolist())
+            for pos, bucket_local_idx in enumerate(work.active_after_phase1.tolist())
         }
-        unresolved_phase2_pos = np.array(
+        work.unresolved_phase2_pos = np.array(
             [phase2_problem_lookup[int(idx)] for idx in unresolved_arr],
             dtype=np.int32,
         )
-        expected_rows = y[unresolved_arr]
-        phase1_unresolved_outputs = phase1_outputs[:, unresolved_arr, :]
-        phase1_unresolved_targets = phase1_targets[:, unresolved_arr]
-        phase2_unresolved_outputs = phase2_outputs[:, unresolved_phase2_pos, :]
-        phase2_unresolved_targets = phase2_targets[:, unresolved_phase2_pos]
+        work.expected_rows = work.bucket.outputs[unresolved_arr]
+        phase1_unresolved_outputs = work.phase1_outputs[:, unresolved_arr, :]
+        phase1_unresolved_targets = work.phase1_targets[:, unresolved_arr]
+        phase2_unresolved_outputs = work.phase2_outputs[:, work.unresolved_phase2_pos, :]
+        phase2_unresolved_targets = work.phase2_targets[:, work.unresolved_phase2_pos]
 
-        p1_candidates_by_problem: list[list[_Candidate]] = []
-        p2_candidates_by_problem: list[list[_Candidate]] = []
-        p1_template_maps: list[dict[bytes, list[_Candidate]]] = []
-        p2_template_maps: list[dict[bytes, list[_Candidate]]] = []
-        p1_template_arrays: list[np.ndarray] = []
-        p2_template_arrays: list[np.ndarray] = []
+        work.p1_candidates_by_problem = []
+        work.p2_candidates_by_problem = []
+        work.p1_template_maps = []
+        work.p2_template_maps = []
+        work.p1_template_arrays = []
+        work.p2_template_arrays = []
 
-        n_examples = expected_rows.shape[1]
-        for unresolved_pos, bucket_local_idx in enumerate(unresolved_after_phase3):
+        n_examples = int(work.expected_rows.shape[1])
+        for unresolved_pos, bucket_local_idx in enumerate(unresolved_arr.tolist()):
             p1_candidates, p2_candidates = _collect_phase12_candidates_for_problem(
                 bucket_local_idx=bucket_local_idx,
-                phase2_problem_pos=int(unresolved_phase2_pos[unresolved_pos]),
-                phase1_outputs=phase1_outputs,
-                phase1_targets=phase1_targets,
-                phase2_outputs=phase2_outputs,
-                phase2_targets=phase2_targets,
+                phase2_problem_pos=int(work.unresolved_phase2_pos[unresolved_pos]),
+                phase1_outputs=work.phase1_outputs,
+                phase1_targets=work.phase1_targets,
+                phase2_outputs=work.phase2_outputs,
+                phase2_targets=work.phase2_targets,
             )
-            p1_candidates_by_problem.append(p1_candidates)
-            p2_candidates_by_problem.append(p2_candidates)
+            work.p1_candidates_by_problem.append(p1_candidates)
+            work.p2_candidates_by_problem.append(p2_candidates)
 
             p1_map, p1_arr = _build_signature_index(
                 p1_candidates,
@@ -935,30 +1299,20 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 p2_candidates,
                 n_examples=n_examples,
             )
-            p1_template_maps.append(p1_map)
-            p2_template_maps.append(p2_map)
-            p1_template_arrays.append(p1_arr)
-            p2_template_arrays.append(p2_arr)
+            work.p1_template_maps.append(p1_map)
+            work.p2_template_maps.append(p2_map)
+            work.p1_template_arrays.append(p1_arr)
+            work.p2_template_arrays.append(p2_arr)
 
         best_phase4_scores: list[tuple[int, str] | None] = [None] * len(unresolved_arr)
         best_phase4_choices: list[tuple[str, int] | None] = [None] * len(unresolved_arr)
-        best_phase5_scores: list[tuple[int, int, str] | None] = [None] * len(
-            unresolved_arr
-        )
-        best_phase5_choices: list[tuple[str, int, _Candidate] | None] = [None] * len(
-            unresolved_arr
-        )
+        work.best_phase5_scores = [None] * len(unresolved_arr)
+        work.best_phase5_choices = [None] * len(unresolved_arr)
 
-        p1p2_left, p1p2_right, p2p2_left, p2p2_right = _phase4_pair_indices()
-        phase4_total_count = (len(p1p2_left) + len(p2p2_left)) * len(_NESTED_BINARY_OPS)
-        for bucket_local_idx in unresolved_after_phase3:
-            phase4_candidate_counts[bucket.problem_indices[bucket_local_idx]] = (
+        for bucket_local_idx in unresolved_arr.tolist():
+            phase4_candidate_counts[work.bucket.problem_indices[bucket_local_idx]] = (
                 phase4_total_count
             )
-
-        p1_complexities = p1.complexities
-        p2_complexities = p2.complexities
-        pair_chunk_size = 4096
 
         def process_nested_family(
             *,
@@ -995,9 +1349,13 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                         produced = np.bitwise_and(left_outputs, right_outputs)
                         target_out = np.bitwise_and(left_targets, right_targets)
 
-                    complexities = left_complexities + right_complexities + op_complexity
-                    exact_mask = np.all(produced == expected_rows[None, :, :], axis=2)
-                    residual = np.bitwise_xor(produced, expected_rows[None, :, :])
+                    complexities = (
+                        left_complexities + right_complexities + op_complexity
+                    )
+                    exact_mask = np.all(
+                        produced == work.expected_rows[None, :, :], axis=2
+                    )
+                    residual = np.bitwise_xor(produced, work.expected_rows[None, :, :])
 
                     for unresolved_pos in range(len(unresolved_arr)):
                         exact_rows = np.where(exact_mask[:, unresolved_pos])[0]
@@ -1020,13 +1378,13 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                         for family_order, template_map, template_arr in (
                             (
                                 0,
-                                p1_template_maps[unresolved_pos],
-                                p1_template_arrays[unresolved_pos],
+                                work.p1_template_maps[unresolved_pos],
+                                work.p1_template_arrays[unresolved_pos],
                             ),
                             (
                                 1,
-                                p2_template_maps[unresolved_pos],
-                                p2_template_arrays[unresolved_pos],
+                                work.p2_template_maps[unresolved_pos],
+                                work.p2_template_arrays[unresolved_pos],
                             ),
                         ):
                             if template_arr.size == 0:
@@ -1043,8 +1401,8 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                                 if not templates:
                                     continue
                                 _update_best_residual(
-                                    best_scores=best_phase5_scores,
-                                    best_choices=best_phase5_choices,
+                                    best_scores=work.best_phase5_scores,
+                                    best_choices=work.best_phase5_choices,
                                     unresolved_pos=unresolved_pos,
                                     family_order=family_order,
                                     base_expr=expr,
@@ -1078,10 +1436,10 @@ def solve_bit_manipulation_procedural_next_v7_batch(
             right_complexities_all=p2_complexities,
         )
 
-        unresolved_after_phase4: list[int] = []
-        unresolved_positions_after_phase4: list[int] = []
-        for unresolved_pos, bucket_local_idx in enumerate(unresolved_after_phase3):
-            global_problem_idx = bucket.problem_indices[bucket_local_idx]
+        work.unresolved_after_phase4 = []
+        work.unresolved_positions_after_phase4 = []
+        for unresolved_pos, bucket_local_idx in enumerate(unresolved_arr.tolist()):
+            global_problem_idx = work.bucket.problem_indices[bucket_local_idx]
             state = states[global_problem_idx]
             exact4 = best_phase4_choices[unresolved_pos]
             if exact4 is not None:
@@ -1095,17 +1453,34 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 state.survivors = (state.chosen_formula,)
                 continue
 
-            unresolved_after_phase4.append(bucket_local_idx)
-            unresolved_positions_after_phase4.append(unresolved_pos)
+            work.unresolved_after_phase4.append(bucket_local_idx)
+            work.unresolved_positions_after_phase4.append(unresolved_pos)
+    if phase_progress_callback is not None:
+        phase_progress_callback(
+            _build_phase_progress(
+                states,
+                phase=4,
+                elapsed_seconds=time.perf_counter() - phase_start,
+            )
+        )
 
-        if not unresolved_after_phase4:
+    phase_start = time.perf_counter()
+    for work in bucket_work:
+        if not work.unresolved_after_phase4:
             continue
 
-        # Phase 5: residual over P4-P1, P4-P2, and P2-P2.
-        for unresolved_pos in unresolved_positions_after_phase4:
-            p2_candidates = p2_candidates_by_problem[unresolved_pos]
-            p2_template_map = p2_template_maps[unresolved_pos]
-            expected = expected_rows[unresolved_pos]
+        assert work.unresolved_positions_after_phase4 is not None
+        assert work.p1_candidates_by_problem is not None
+        assert work.p2_candidates_by_problem is not None
+        assert work.p2_template_maps is not None
+        assert work.expected_rows is not None
+        assert work.best_phase5_scores is not None
+        assert work.best_phase5_choices is not None
+
+        for unresolved_pos in work.unresolved_positions_after_phase4:
+            p2_candidates = work.p2_candidates_by_problem[unresolved_pos]
+            p2_template_map = work.p2_template_maps[unresolved_pos]
+            expected = work.expected_rows[unresolved_pos]
             for base in p2_candidates:
                 templates = p2_template_map.get(
                     np.bitwise_xor(base.values, expected).astype(np.uint8).tobytes()
@@ -1113,8 +1488,8 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 if not templates:
                     continue
                 _update_best_residual(
-                    best_scores=best_phase5_scores,
-                    best_choices=best_phase5_choices,
+                    best_scores=work.best_phase5_scores,
+                    best_choices=work.best_phase5_choices,
                     unresolved_pos=unresolved_pos,
                     family_order=2,
                     base_expr=base.expr,
@@ -1124,19 +1499,19 @@ def solve_bit_manipulation_procedural_next_v7_batch(
                 )
 
         for unresolved_pos, bucket_local_idx in zip(
-            unresolved_positions_after_phase4,
-            unresolved_after_phase4,
+            work.unresolved_positions_after_phase4,
+            work.unresolved_after_phase4,
             strict=False,
         ):
-            global_problem_idx = bucket.problem_indices[bucket_local_idx]
-            p1_candidates = p1_candidates_by_problem[unresolved_pos]
-            p2_candidates = p2_candidates_by_problem[unresolved_pos]
-            phase5_candidate_counts[global_problem_idx] = (
-                len(p1_candidates) + (2 * len(p2_candidates))
+            global_problem_idx = work.bucket.problem_indices[bucket_local_idx]
+            p1_candidates = work.p1_candidates_by_problem[unresolved_pos]
+            p2_candidates = work.p2_candidates_by_problem[unresolved_pos]
+            phase5_candidate_counts[global_problem_idx] = len(p1_candidates) + (
+                2 * len(p2_candidates)
             )
 
             state = states[global_problem_idx]
-            exact5 = best_phase5_choices[unresolved_pos]
+            exact5 = work.best_phase5_choices[unresolved_pos]
             if exact5 is not None:
                 base_expr, base_target, template = exact5
                 state.solved_phase = 5
@@ -1155,13 +1530,21 @@ def solve_bit_manipulation_procedural_next_v7_batch(
             state.mode = "unsolved"
             state.chosen_formula = None
             state.survivors = ()
+    if phase_progress_callback is not None:
+        phase_progress_callback(
+            _build_phase_progress(
+                states,
+                phase=5,
+                elapsed_seconds=time.perf_counter() - phase_start,
+            )
+        )
 
-    results: list[ProceduralResult] = []
+    results: list[BitManipulationResult] = []
     phase_counts = (len(p1.names), len(p2.names), len(p3.names))
     for problem_idx, state in enumerate(states):
         if state.mode == "invalid":
             results.append(
-                ProceduralResult(
+                BitManipulationResult(
                     trace=None,
                     prediction="",
                     mode="invalid",
@@ -1170,16 +1553,18 @@ def solve_bit_manipulation_procedural_next_v7_batch(
             )
             continue
 
-        trace = _build_trace(
-            state,
-            debug=debug,
-            phase_counts=phase_counts,
-            phase4_candidate_count=phase4_candidate_counts.get(problem_idx, 0),
-            phase5_candidate_count=phase5_candidate_counts.get(problem_idx, 0),
-        )
+        trace = None
+        if with_trace:
+            trace = _build_trace(
+                state,
+                debug=debug,
+                phase_counts=phase_counts,
+                phase4_candidate_count=phase4_candidate_counts.get(problem_idx, 0),
+                phase5_candidate_count=phase5_candidate_counts.get(problem_idx, 0),
+            )
         global_weak_bits = tuple(range(N_BITS)) if state.mode == "unsolved" else ()
         results.append(
-            ProceduralResult(
+            BitManipulationResult(
                 trace=trace,
                 prediction=state.prediction,
                 mode=state.mode,
@@ -1194,13 +1579,30 @@ def solve_bit_manipulation_procedural_next_v7_batch(
     return results
 
 
-def solve_bit_manipulation_procedural_next_v7(
+def solve_bit_manipulation(
+    problem: Problem,
+    *,
+    with_trace: bool = False,
+    debug: bool = False,
+) -> BitManipulationResult:
+    return solve_bit_manipulation_batch([problem], with_trace=with_trace, debug=debug)[
+        0
+    ]
+
+
+def solve_bit_manipulation_with_trace(
     problem: Problem,
     *,
     debug: bool = False,
-) -> ProceduralResult:
-    return solve_bit_manipulation_procedural_next_v7_batch([problem], debug=debug)[0]
+) -> Optional[str]:
+    return solve_bit_manipulation(problem, with_trace=True, debug=debug).trace
 
 
-def reasoning_bit_manipulation_procedural_next_v7(problem: Problem) -> Optional[str]:
-    return solve_bit_manipulation_procedural_next_v7(problem).trace
+__all__ = [
+    "BitManipulationResult",
+    "PHASE_HEADERS",
+    "PhaseProgress",
+    "solve_bit_manipulation",
+    "solve_bit_manipulation_batch",
+    "solve_bit_manipulation_with_trace",
+]
