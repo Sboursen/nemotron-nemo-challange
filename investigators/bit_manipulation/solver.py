@@ -30,10 +30,6 @@ PhaseProgressCallback = Callable[["PhaseProgress"], None]
 class BitManipulationResult:
     trace: Optional[str]
     prediction: str
-    mode: str
-    local_weak_bits: tuple[int, ...] = ()
-    global_weak_bits: tuple[int, ...] = ()
-    survivors: tuple[str, ...] = ()
     chosen_formula: Optional[str] = None
     solved_phase: int = 0
 
@@ -50,7 +46,6 @@ class _State:
     chosen_mask: int = 0
     chosen_template_name: str = ""
     chosen_template_target: int = 0
-    survivors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,14 +98,6 @@ def _is_bits8(value: str) -> bool:
 def _append_debug(lines: list[str], debug: bool, message: str) -> None:
     if debug:
         lines.append(f"DEBUG: {message}")
-
-
-def _debug_preview(values: tuple[str, ...], limit: int = 12) -> str:
-    if len(values) <= limit:
-        return str(list(values))
-    shown = list(values[:limit])
-    omitted = len(values) - limit
-    return f"{shown} ... (+{omitted} more)"
 
 
 def _expr_for_input(name: str) -> str:
@@ -355,6 +342,121 @@ def _bits_to_int(bits: str) -> int:
     return int(bits, 2)
 
 
+def _split_top_level_args(body: str) -> list[str]:
+    args: list[str] = []
+    start = 0
+    depth = 0
+    for idx, ch in enumerate(body):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append(body[start:idx].strip())
+            start = idx + 1
+
+    tail = body[start:].strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _split_top_level_infix(expr: str, op: str) -> tuple[str, str] | None:
+    depth = 0
+    limit = len(expr) - len(op)
+    idx = 0
+    while idx <= limit:
+        ch = expr[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and expr.startswith(op, idx):
+            return expr[:idx].strip(), expr[idx + len(op) :].strip()
+        idx += 1
+    return None
+
+
+def _evaluate_formula_int(formula: str, input_value: int) -> int:
+    expr = formula.strip()
+    if not expr:
+        raise ValueError("empty formula")
+
+    infix_xor = _split_top_level_infix(expr, " XOR ")
+    if infix_xor is not None:
+        left_expr, right_expr = infix_xor
+        return _evaluate_formula_int(left_expr, input_value) ^ _evaluate_formula_int(
+            right_expr, input_value
+        )
+
+    if expr == "IN":
+        return input_value & MASK8
+    if expr == "ZERO":
+        return 0
+    if expr == "ONES":
+        return MASK8
+
+    open_idx = expr.find("(")
+    if open_idx == -1 or not expr.endswith(")"):
+        raise ValueError(f"unsupported formula: {formula}")
+
+    name = expr[:open_idx]
+    args = _split_top_level_args(expr[open_idx + 1 : -1])
+
+    if name == "NOT":
+        if len(args) != 1:
+            raise ValueError(f"NOT expects 1 arg: {formula}")
+        return _not_int(_evaluate_formula_int(args[0], input_value))
+    if name == "REV":
+        if len(args) != 1:
+            raise ValueError(f"REV expects 1 arg: {formula}")
+        return _rev_int(_evaluate_formula_int(args[0], input_value))
+    if name.startswith("SHL") and name[3:].isdigit():
+        if len(args) != 1:
+            raise ValueError(f"{name} expects 1 arg: {formula}")
+        return _shl_int(_evaluate_formula_int(args[0], input_value), int(name[3:]))
+    if name.startswith("SHR") and name[3:].isdigit():
+        if len(args) != 1:
+            raise ValueError(f"{name} expects 1 arg: {formula}")
+        return _shr_int(_evaluate_formula_int(args[0], input_value), int(name[3:]))
+    if name.startswith("ROTL") and name[4:].isdigit():
+        if len(args) != 1:
+            raise ValueError(f"{name} expects 1 arg: {formula}")
+        return _rotl_int(_evaluate_formula_int(args[0], input_value), int(name[4:]))
+    if name in {"XOR", "OR", "AND"}:
+        if len(args) != 2:
+            raise ValueError(f"{name} expects 2 args: {formula}")
+        left = _evaluate_formula_int(args[0], input_value)
+        right = _evaluate_formula_int(args[1], input_value)
+        if name == "XOR":
+            return left ^ right
+        if name == "OR":
+            return left | right
+        return left & right
+    if name == "MAJ":
+        if len(args) != 3:
+            raise ValueError(f"MAJ expects 3 args: {formula}")
+        a = _evaluate_formula_int(args[0], input_value)
+        b = _evaluate_formula_int(args[1], input_value)
+        c = _evaluate_formula_int(args[2], input_value)
+        return (a & b) | (a & c) | (b & c)
+    if name == "CHOICE":
+        if len(args) != 3:
+            raise ValueError(f"CHOICE expects 3 args: {formula}")
+        s = _evaluate_formula_int(args[0], input_value)
+        t = _evaluate_formula_int(args[1], input_value)
+        f = _evaluate_formula_int(args[2], input_value)
+        return (s & t) | (_not_int(s) & f)
+
+    raise ValueError(f"unsupported formula: {formula}")
+
+
+def evaluate_formula(formula: str, input_bits: str) -> str:
+    if not _is_bits8(input_bits):
+        raise ValueError(f"expected 8-bit input, got {input_bits!r}")
+    return _int_to_bits(_evaluate_formula_int(formula, _bits_to_int(input_bits)))
+
+
 def _rank_array(values: tuple[str, ...]) -> np.ndarray:
     ranks = {value: rank for rank, value in enumerate(sorted(set(values)))}
     return np.array([ranks[value] for value in values], dtype=np.int64)
@@ -584,7 +686,6 @@ def _apply_exact_winners(
         state.chosen_base_target = int(exact_target[local_col])
         state.prediction = _int_to_bits(state.chosen_base_target)
         state.chosen_formula = exprs[cand_idx]
-        state.survivors = (state.chosen_formula,)
         keep_active[local_col] = False
 
     return active_local_indices[keep_active]
@@ -917,7 +1018,11 @@ def _build_phase_progress(
 ) -> PhaseProgress:
     solved_at_phase = sum(1 for state in states if state.solved_phase == phase)
     cumulative_solved = sum(1 for state in states if 1 <= state.solved_phase <= phase)
-    remaining = sum(1 for state in states if state.mode not in {"invalid"} and state.solved_phase == 0)
+    remaining = sum(
+        1
+        for state in states
+        if state.mode not in {"invalid"} and state.solved_phase == 0
+    )
     total = sum(1 for state in states if state.mode != "invalid")
     return PhaseProgress(
         phase=phase,
@@ -950,9 +1055,6 @@ def _build_trace(
             f"Result: Operation {state.chosen_base_name} matches all examples."
         )
         _append_debug(lines, debug, f"phase1_candidate_count={phase_counts[0]}")
-        _append_debug(
-            lines, debug, f"phase1_survivors={_debug_preview(state.survivors)}"
-        )
     else:
         lines.append("Result: No exact base-op match found.")
         _append_debug(lines, debug, f"phase1_candidate_count={phase_counts[0]}")
@@ -966,9 +1068,6 @@ def _build_trace(
             f"Result: Operation {state.chosen_base_name} matches all examples."
         )
         _append_debug(lines, debug, f"phase2_candidate_count={phase_counts[1]}")
-        _append_debug(
-            lines, debug, f"phase2_survivors={_debug_preview(state.survivors)}"
-        )
     else:
         lines.append("Result: No exact binary-op match found.")
         _append_debug(lines, debug, f"phase2_candidate_count={phase_counts[1]}")
@@ -982,9 +1081,6 @@ def _build_trace(
             f"Result: Operation {state.chosen_base_name} matches all examples."
         )
         _append_debug(lines, debug, f"phase3_candidate_count={phase_counts[2]}")
-        _append_debug(
-            lines, debug, f"phase3_survivors={_debug_preview(state.survivors)}"
-        )
     else:
         lines.append("Result: No exact ternary-op match found.")
         _append_debug(lines, debug, f"phase3_candidate_count={phase_counts[2]}")
@@ -998,9 +1094,6 @@ def _build_trace(
             f"Result: Operation {state.chosen_base_name} matches all examples."
         )
         _append_debug(lines, debug, f"phase4_candidate_count={phase4_candidate_count}")
-        _append_debug(
-            lines, debug, f"phase4_survivors={_debug_preview(state.survivors)}"
-        )
     else:
         lines.append("Result: No exact nested-binary match found.")
         _append_debug(lines, debug, f"phase4_candidate_count={phase4_candidate_count}")
@@ -1015,9 +1108,6 @@ def _build_trace(
             f"Rule: OUT = {_expr_for_input(state.chosen_base_name)} XOR {state.chosen_template_name}"
         )
         _append_debug(lines, debug, f"phase5_candidate_count={phase5_candidate_count}")
-        _append_debug(
-            lines, debug, f"phase5_survivors={_debug_preview(state.survivors)}"
-        )
     else:
         lines.append("Result: No exact residual template match found.")
         _append_debug(lines, debug, f"phase5_candidate_count={phase5_candidate_count}")
@@ -1033,7 +1123,6 @@ def _build_trace(
     else:
         lines.append("Rule: unresolved by procedural phases.")
     _append_debug(lines, debug, f"chosen_formula={state.chosen_formula}")
-    _append_debug(lines, debug, f"mode={state.mode}")
     lines.append("")
 
     lines.append(PHASE_HEADERS[6])
@@ -1193,7 +1282,8 @@ def solve_bit_manipulation_batch(
             )
 
             exact3 = np.all(
-                out_chunk == work.bucket.outputs[active_after_phase2][None, :, :], axis=2
+                out_chunk == work.bucket.outputs[active_after_phase2][None, :, :],
+                axis=2,
             )
             exact_scores = np.where(
                 exact3,
@@ -1209,7 +1299,9 @@ def solve_bit_manipulation_batch(
                 cols = np.where(better_exact)[0]
                 best_exact_score[cols] = chunk_exact_score[cols]
                 best_exact_idx[cols] = start + chunk_exact_idx_local[cols]
-                best_exact_target[cols] = target_chunk[chunk_exact_idx_local[cols], cols]
+                best_exact_target[cols] = target_chunk[
+                    chunk_exact_idx_local[cols], cols
+                ]
 
         unresolved_after_phase3: list[int] = []
         for local_col, bucket_local_idx in enumerate(active_after_phase2.tolist()):
@@ -1223,7 +1315,6 @@ def solve_bit_manipulation_batch(
                 state.chosen_base_target = int(best_exact_target[local_col])
                 state.prediction = _int_to_bits(state.chosen_base_target)
                 state.chosen_formula = p3.names[cand_idx]
-                state.survivors = (state.chosen_formula,)
                 continue
             unresolved_after_phase3.append(bucket_local_idx)
 
@@ -1237,8 +1328,8 @@ def solve_bit_manipulation_batch(
             )
         )
 
-    p1p2_left, p1p2_right, p2p2_left, p2p2_right = _phase4_pair_indices()
-    phase4_total_count = (len(p1p2_left) + len(p2p2_left)) * len(_NESTED_BINARY_OPS)
+    p1p2_left, p1p2_right, _p2p2_left, _p2p2_right = _phase4_pair_indices()
+    phase4_total_count = len(p1p2_left) * len(_NESTED_BINARY_OPS)
     p1_complexities = p1.complexities
     p2_complexities = p2.complexities
     pair_chunk_size = 4096
@@ -1268,7 +1359,9 @@ def solve_bit_manipulation_batch(
         work.expected_rows = work.bucket.outputs[unresolved_arr]
         phase1_unresolved_outputs = work.phase1_outputs[:, unresolved_arr, :]
         phase1_unresolved_targets = work.phase1_targets[:, unresolved_arr]
-        phase2_unresolved_outputs = work.phase2_outputs[:, work.unresolved_phase2_pos, :]
+        phase2_unresolved_outputs = work.phase2_outputs[
+            :, work.unresolved_phase2_pos, :
+        ]
         phase2_unresolved_targets = work.phase2_targets[:, work.unresolved_phase2_pos]
 
         work.p1_candidates_by_problem = []
@@ -1373,8 +1466,12 @@ def solve_bit_manipulation_batch(
                                     int(target_out[row_idx, unresolved_pos]),
                                 )
 
-                        local_residual = np.ascontiguousarray(residual[:, unresolved_pos, :])
-                        residual_keys = local_residual.view(dtype=f"V{n_examples}").reshape(-1)
+                        local_residual = np.ascontiguousarray(
+                            residual[:, unresolved_pos, :]
+                        )
+                        residual_keys = local_residual.view(
+                            dtype=f"V{n_examples}"
+                        ).reshape(-1)
                         for family_order, template_map, template_arr in (
                             (
                                 0,
@@ -1397,7 +1494,9 @@ def solve_bit_manipulation_batch(
                                     f"{op_name}({left_exprs[int(left_idx_chunk[row_idx])]},"
                                     f"{right_exprs[int(right_idx_chunk[row_idx])]})"
                                 )
-                                templates = template_map.get(bytes(residual_keys[row_idx]))
+                                templates = template_map.get(
+                                    bytes(residual_keys[row_idx])
+                                )
                                 if not templates:
                                     continue
                                 _update_best_residual(
@@ -1406,7 +1505,9 @@ def solve_bit_manipulation_batch(
                                     unresolved_pos=unresolved_pos,
                                     family_order=family_order,
                                     base_expr=expr,
-                                    base_target=int(target_out[row_idx, unresolved_pos]),
+                                    base_target=int(
+                                        target_out[row_idx, unresolved_pos]
+                                    ),
                                     base_complexity=int(complexities[row_idx]),
                                     templates=templates,
                                 )
@@ -1421,18 +1522,6 @@ def solve_bit_manipulation_batch(
             left_exprs=p1.exprs,
             right_exprs=p2.exprs,
             left_complexities_all=p1_complexities,
-            right_complexities_all=p2_complexities,
-        )
-        process_nested_family(
-            left_idx_all=p2p2_left,
-            right_idx_all=p2p2_right,
-            left_outputs_all=phase2_unresolved_outputs,
-            right_outputs_all=phase2_unresolved_outputs,
-            left_targets_all=phase2_unresolved_targets,
-            right_targets_all=phase2_unresolved_targets,
-            left_exprs=p2.exprs,
-            right_exprs=p2.exprs,
-            left_complexities_all=p2_complexities,
             right_complexities_all=p2_complexities,
         )
 
@@ -1450,7 +1539,6 @@ def solve_bit_manipulation_batch(
                 state.chosen_base_target = target_out
                 state.prediction = _int_to_bits(target_out)
                 state.chosen_formula = expr
-                state.survivors = (state.chosen_formula,)
                 continue
 
             work.unresolved_after_phase4.append(bucket_local_idx)
@@ -1524,12 +1612,10 @@ def solve_bit_manipulation_batch(
                     (int(base_target) ^ int(template.target_out)) & MASK8
                 )
                 state.chosen_formula = f"{base_expr} XOR {template.expr}"
-                state.survivors = (state.chosen_formula,)
                 continue
 
             state.mode = "unsolved"
             state.chosen_formula = None
-            state.survivors = ()
     if phase_progress_callback is not None:
         phase_progress_callback(
             _build_phase_progress(
@@ -1547,7 +1633,7 @@ def solve_bit_manipulation_batch(
                 BitManipulationResult(
                     trace=None,
                     prediction="",
-                    mode="invalid",
+                    chosen_formula=None,
                     solved_phase=0,
                 )
             )
@@ -1562,15 +1648,10 @@ def solve_bit_manipulation_batch(
                 phase4_candidate_count=phase4_candidate_counts.get(problem_idx, 0),
                 phase5_candidate_count=phase5_candidate_counts.get(problem_idx, 0),
             )
-        global_weak_bits = tuple(range(N_BITS)) if state.mode == "unsolved" else ()
         results.append(
             BitManipulationResult(
                 trace=trace,
                 prediction=state.prediction,
-                mode=state.mode,
-                local_weak_bits=(),
-                global_weak_bits=global_weak_bits,
-                survivors=state.survivors,
                 chosen_formula=state.chosen_formula,
                 solved_phase=state.solved_phase,
             )
@@ -1600,6 +1681,7 @@ def solve_bit_manipulation_with_trace(
 
 __all__ = [
     "BitManipulationResult",
+    "evaluate_formula",
     "PHASE_HEADERS",
     "PhaseProgress",
     "solve_bit_manipulation",

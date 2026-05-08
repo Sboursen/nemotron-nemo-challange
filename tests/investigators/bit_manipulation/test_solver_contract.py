@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from investigators.bit_manipulation import evaluator as bit_evaluator
+from investigators.bit_manipulation.solver import BitManipulationResult
+from investigators.bit_manipulation.solver import evaluate_formula
 from investigators.bit_manipulation.solver import _phase1_base_ops_int
 from investigators.bit_manipulation.solver import _phase1_meta
 from investigators.bit_manipulation.solver import solve_bit_manipulation
@@ -130,9 +134,11 @@ def test_nested_binary_exact() -> None:
     result = solve_bit_manipulation(problem)
 
     assert result.prediction == problem.answer
-    assert result.mode == "global_base_op"
     assert result.solved_phase == 4
     assert result.chosen_formula is not None
+    assert (
+        evaluate_formula(result.chosen_formula, problem.question) == result.prediction
+    )
 
 
 def test_residual_exact() -> None:
@@ -161,13 +167,15 @@ def test_residual_exact() -> None:
     result = solve_bit_manipulation(problem, with_trace=True)
 
     assert result.prediction == problem.answer
-    assert result.mode == "conditional_residual"
     assert result.solved_phase == 5
     assert result.trace is not None
     assert "Found residual template" in result.trace
     assert result.chosen_formula is not None
     assert "XOR" in result.chosen_formula
     assert "ROTL7" in result.chosen_formula
+    assert (
+        evaluate_formula(result.chosen_formula, problem.question) == result.prediction
+    )
 
 
 def test_ternary_before_nested() -> None:
@@ -181,9 +189,11 @@ def test_ternary_before_nested() -> None:
     result = solve_bit_manipulation(problem)
 
     assert result.prediction == problem.answer
-    assert result.mode == "global_base_op"
     assert result.solved_phase == 3
     assert result.chosen_formula is not None
+    assert (
+        evaluate_formula(result.chosen_formula, problem.question) == result.prediction
+    )
 
 
 def test_batch_api_preserves_order() -> None:
@@ -221,11 +231,9 @@ def test_batch_api_preserves_order() -> None:
     assert len(batch_results) == 2
     assert batch_results[0].prediction == single_1.prediction
     assert batch_results[0].trace is None
-    assert batch_results[0].mode == single_1.mode
     assert batch_results[0].solved_phase == single_1.solved_phase
     assert batch_results[1].prediction == single_2.prediction
     assert batch_results[1].trace is None
-    assert batch_results[1].mode == single_2.mode
     assert batch_results[1].solved_phase == single_2.solved_phase
 
 
@@ -283,3 +291,62 @@ def test_batch_phase_progress_callback_reports_each_phase() -> None:
     assert all(item.elapsed_seconds >= 0.0 for item in progress)
     assert progress[-1].cumulative_solved == 2
     assert progress[-1].remaining == 0
+
+
+def test_evaluator_writes_examples_target_and_gold_answer(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    problem = Problem(
+        id="bit-evaluator-schema",
+        category="bit_manipulation",
+        examples=[
+            Example("00101100", "01011000"),
+            Example("10001111", "00011111"),
+        ],
+        question="01000110",
+        answer="10001100",
+    )
+
+    def _fake_load_all() -> list[Problem]:
+        return [problem]
+
+    def _fake_solve_batch(problems, phase_progress_callback=None):
+        return [
+            BitManipulationResult(
+                trace=None,
+                prediction="10001100",
+                chosen_formula="ROTL1(IN)",
+                solved_phase=1,
+            )
+        ]
+
+    monkeypatch.setattr(bit_evaluator.Problem, "load_all", staticmethod(_fake_load_all))
+    monkeypatch.setattr(
+        bit_evaluator, "solve_bit_manipulation_batch", _fake_solve_batch
+    )
+
+    run_dir = bit_evaluator.run_investigation(tmp_path / "run")
+    rows = [
+        json.loads(line)
+        for line in (run_dir / "problems.jsonl").read_text().splitlines()
+        if line
+    ]
+
+    assert len(rows) == 1
+    assert rows[0] == {
+        "id": "bit-evaluator-schema",
+        "examples": [
+            {"input_value": "00101100", "output_value": "01011000"},
+            {"input_value": "10001111", "output_value": "00011111"},
+        ],
+        "target": "01000110",
+        "gold_answer": "10001100",
+        "prediction": "10001100",
+        "correct": True,
+        "validated_correct": True,
+        "solved_phase": 1,
+        "phase_label": "phase1_base",
+        "chosen_formula": "ROTL1(IN)",
+        "formula_replay_error": None,
+    }

@@ -43,7 +43,7 @@ Before attempting nested binary compositions, v7 tries exact ternary formulas. T
 
 ### Phase 4: Nested Binary Search
 
-If phases 1-3 do not solve a problem, the solver searches nested binary expressions built from phase-1 and phase-2 exact candidates. The retained families are `P1-P2` and `P2-P2`, combined with `OR`, `XOR`, and `AND`. The computation is bucket-batched so many problems sharing the same example count can be evaluated together.
+If phases 1-3 do not solve a problem, the solver searches nested binary expressions built from phase-1 and phase-2 exact candidates. The current retained family is `P1-P2`, combined with `OR`, `XOR`, and `AND`. The computation is bucket-batched so many problems sharing the same example count can be evaluated together.
 
 ### Phase 5: Residual Decomposition
 
@@ -67,5 +67,26 @@ Artifacts include:
 
 - `summary.json`
 - `./problems.jsonl`
+
+The evaluator validates two things for every row:
+
+- `prediction == answer`
+- re-executing `chosen_formula` on `problem.question` reproduces `prediction`
+
+Each `problems.jsonl` row includes:
+
+- `id`
+- `examples`
+- `target`
+- `gold_answer`
+- `prediction`
+- `correct`
+- `validated_correct`
+- `solved_phase`
+- `phase_label`
+- `chosen_formula`
+- `formula_replay_error`
+
+`summary.json` includes aggregate formula replay counts via `formula_replay_matches`, `formula_replay_mismatches`, and `formula_replay_errors`, plus `validated_correct`, `validated_accuracy`, per-phase totals, and phase timing/progress rows.
 
 The `problems.jsonl` rows are standalone solver results. They do not compare against v5 or v6.

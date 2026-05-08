@@ -27,7 +27,7 @@ def gauge_problem_hardness(problem: SyntheticProblem, max_cost: int) -> Hardness
     )
     result = solve_bit_manipulation(payload)
     is_correct = result.prediction == payload.answer
-    ambiguous = len(result.global_weak_bits) if not is_correct else 0
+    ambiguous = 8 if (not is_correct and result.chosen_formula is None) else 0
     report = {
         "first_correct_problem_cost": int(result.solved_phase) if is_correct else None,
         "max_built_cost": max(int(result.solved_phase), max_cost),
@@ -67,7 +67,7 @@ def gauge_many(
         )
         result = solve_bit_manipulation(payload)
         is_correct = result.prediction == payload.answer
-        ambiguous = len(result.global_weak_bits) if not is_correct else 0
+        ambiguous = 8 if (not is_correct and result.chosen_formula is None) else 0
         report = {
             "first_correct_problem_cost": int(result.solved_phase)
             if is_correct

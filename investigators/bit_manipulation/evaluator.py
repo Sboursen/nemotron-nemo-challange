@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime
 import json
 from pathlib import Path
@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from investigators.bit_manipulation.solver import PhaseProgress
+from investigators.bit_manipulation.solver import evaluate_formula
 from investigators.bit_manipulation.solver import solve_bit_manipulation_batch
 from reasoners.store_types import Problem
 
@@ -32,25 +33,6 @@ def write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     with path.open("w") as handle:
         for row in rows:
             handle.write(json.dumps(row, sort_keys=True) + "\n")
-
-
-def build_weak_summary(
-    bucket: dict[int, dict[str, int]], *, key_name: str
-) -> list[dict[str, object]]:
-    summary: list[dict[str, object]] = []
-    for weak_count in sorted(bucket):
-        item = bucket[weak_count]
-        total = item["total"]
-        correct = item["correct"]
-        summary.append(
-            {
-                key_name: weak_count,
-                "total": total,
-                "correct": correct,
-                "accuracy": correct / total if total else 0.0,
-            }
-        )
-    return summary
 
 
 def _phase_label(phase: int) -> str:
@@ -117,25 +99,43 @@ def run_investigation(run_dir: Path | None = None) -> Path:
         raise RuntimeError("solver result count mismatch")
 
     rows: list[dict[str, object]] = []
-    mode_counts: Counter[str] = Counter()
-    weak_bucket: dict[int, dict[str, int]] = defaultdict(
-        lambda: {"total": 0, "correct": 0}
-    )
     solved_by_phase: Counter[str] = Counter()
     correct_by_phase: Counter[str] = Counter()
     wrong_by_phase: Counter[str] = Counter()
     correct = 0
+    formula_replay_matches = 0
+    formula_replay_mismatches = 0
+    formula_replay_errors = 0
+    validated_correct = 0
 
     for problem, result in zip(problems, results, strict=False):
         is_correct = result.prediction == problem.answer
+        replay_prediction: str | None = None
+        replay_matches_prediction = False
+        replay_error: str | None = None
+        if result.chosen_formula is None:
+            replay_error = "missing chosen_formula"
+            formula_replay_errors += 1
+        else:
+            try:
+                replay_prediction = evaluate_formula(
+                    result.chosen_formula,
+                    str(problem.question).strip(),
+                )
+                replay_matches_prediction = replay_prediction == result.prediction
+                if replay_matches_prediction:
+                    formula_replay_matches += 1
+                else:
+                    formula_replay_mismatches += 1
+            except ValueError as exc:
+                replay_error = str(exc)
+                formula_replay_errors += 1
+
+        is_validated_correct = is_correct and replay_matches_prediction
         phase = int(result.solved_phase)
         phase_label = _phase_label(phase)
         correct += int(is_correct)
-        mode_counts[result.mode] += 1
-
-        weak_count = len(result.local_weak_bits)
-        weak_bucket[weak_count]["total"] += 1
-        weak_bucket[weak_count]["correct"] += int(is_correct)
+        validated_correct += int(is_validated_correct)
 
         solved_by_phase[phase_label] += 1
         if is_correct:
@@ -145,16 +145,16 @@ def run_investigation(run_dir: Path | None = None) -> Path:
 
         row = {
             "id": problem.id,
-            "answer": problem.answer,
+            "examples": [example.to_payload() for example in problem.examples],
+            "target": str(problem.question).strip(),
+            "gold_answer": problem.answer,
             "prediction": result.prediction,
             "correct": is_correct,
-            "mode": result.mode,
+            "validated_correct": is_validated_correct,
             "solved_phase": phase,
             "phase_label": phase_label,
             "chosen_formula": result.chosen_formula,
-            "local_weak_bits": list(result.local_weak_bits),
-            "global_weak_bits": list(result.global_weak_bits),
-            "survivors": list(result.survivors),
+            "formula_replay_error": replay_error,
         }
         rows.append(row)
 
@@ -164,14 +164,15 @@ def run_investigation(run_dir: Path | None = None) -> Path:
         "total": total,
         "correct": correct,
         "accuracy": correct / total if total else 0.0,
-        "mode_counts": dict(sorted(mode_counts.items())),
+        "validated_correct": validated_correct,
+        "validated_accuracy": validated_correct / total if total else 0.0,
+        "formula_replay_matches": formula_replay_matches,
+        "formula_replay_mismatches": formula_replay_mismatches,
+        "formula_replay_errors": formula_replay_errors,
         "solved_by_phase": dict(sorted(solved_by_phase.items())),
         "correct_by_phase": dict(sorted(correct_by_phase.items())),
         "wrong_by_phase": dict(sorted(wrong_by_phase.items())),
         "phase_progress": phase_progress_rows,
-        "local_weak_summary": build_weak_summary(
-            weak_bucket, key_name="local_weak_count"
-        ),
     }
 
     write_json(run_dir / "summary.json", summary)
