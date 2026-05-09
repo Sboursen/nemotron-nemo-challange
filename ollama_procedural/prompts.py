@@ -28,8 +28,8 @@ def _load_operator_definitions() -> dict[str, str]:
     return definitions
 
 
-SYSTEM_PROMPT = _load_text("system_prompt.md")
 STEP_PROMPT_TEMPLATE = _load_text("step_prompt.md")
+REASONER_SYSTEM_PROMPT = _load_text("reasoner_system_prompt.md")
 
 
 def get_operator_definition(expr: str) -> str:

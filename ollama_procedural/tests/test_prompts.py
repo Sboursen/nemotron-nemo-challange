@@ -6,8 +6,8 @@ import pytest
 
 import ollama_procedural.prompts as prompts
 from ollama_procedural.prompts import (
+    REASONER_SYSTEM_PROMPT,
     STEP_PROMPT_TEMPLATE,
-    SYSTEM_PROMPT,
     build_prompt,
     get_operator_definition,
 )
@@ -30,11 +30,13 @@ def test_unknown_operator_definition_is_empty() -> None:
     assert get_operator_definition("UNKNOWN(IN)") == ""
 
 
-def test_system_prompt_contains_required_output_blocks() -> None:
-    assert "Output exactly these three XML-style blocks" in SYSTEM_PROMPT
-    assert "<observations>" in SYSTEM_PROMPT
-    assert "<candidates>" in SYSTEM_PROMPT
-    assert "<deduction>" in SYSTEM_PROMPT
+def test_reasoner_system_prompt_is_loaded_from_docs() -> None:
+    assert REASONER_SYSTEM_PROMPT == prompts._load_text("reasoner_system_prompt.md")
+    assert "exactly one valid JSON object" in REASONER_SYSTEM_PROMPT
+    assert '"observations"' in REASONER_SYSTEM_PROMPT
+    assert '"candidates"' in REASONER_SYSTEM_PROMPT
+    assert "top-ranked visible-evidence candidate" in REASONER_SYSTEM_PROMPT
+    assert "maximal partial-support block summaries" in REASONER_SYSTEM_PROMPT
 
 
 def test_step_prompt_template_contains_required_placeholders() -> None:
@@ -49,20 +51,24 @@ def test_build_prompt_includes_selected_step_and_definition() -> None:
     prompt = build_prompt(truth_table, "Step A", "SHL_1(IN)")
 
     assert truth_table in prompt
-    assert "hint label: `Step A`" in prompt
-    assert "hint expression: `SHL_1(IN)`" in prompt
+    assert "preferred candidate label: `Step A`" in prompt
+    assert "preferred candidate expression: `SHL_1(IN)`" in prompt
     assert "**SHL_1**: SHL_1(x): 8-bit logical left shift by 1." in prompt
-    assert "Generate the three required sections from the system prompt." in prompt
-    assert "<observations>:" in prompt
-    assert "<candidates>:" in prompt
-    assert "<deduction>:" in prompt
+    assert "Respond with exactly one valid JSON object" in prompt
+    assert "keep that phase candidate-blind" in prompt
+    assert "top-ranked visible-evidence candidate" in prompt
+    assert "observations.current_trace_patterns" in prompt
+    assert "candidates[].support` with one of `strong`, `medium`, `weak`" in prompt
+    assert "maximal partial-support block summaries" in prompt
+    assert "exact/near row summaries" in prompt
+    assert "chosen` must be the exact label of one presented candidate" in prompt
 
 
 def test_build_prompt_renders_empty_definition_safely() -> None:
     prompt = build_prompt("| Example | IN | OUT |", "Step A", "UNKNOWN(IN)")
 
-    assert "hint label: `Step A`" in prompt
-    assert "hint expression: `UNKNOWN(IN)`" in prompt
+    assert "preferred candidate label: `Step A`" in prompt
+    assert "preferred candidate expression: `UNKNOWN(IN)`" in prompt
     assert "<definition>" not in prompt
 
 
@@ -71,6 +77,7 @@ def test_build_prompt_does_not_mention_teacher_deduction() -> None:
 
     assert "Teacher Deduction" not in prompt
     assert "The next correct operation is" not in prompt
+    assert "XML-style blocks" not in prompt
 
 
 def test_missing_step_prompt_doc_raises_file_not_found(
