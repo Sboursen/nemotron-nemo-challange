@@ -63,6 +63,7 @@ Your deduction must answer:
 ### Candidate Contrast Rule
 
 Candidate-to-candidate contrast belongs only in this phase.
+Candidate-to-candidate comparison belongs only in this phase.
 
 When comparing candidates, do not use vague claims such as:
 - "Candidate X is better."

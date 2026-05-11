@@ -27,7 +27,7 @@ You are evaluating each shown candidate as an independent possible next trace st
 
 {observations_json}
 
-### Current Operator Definition
+### Operator Definition Note
 
 {definition_section}
 

@@ -13,7 +13,7 @@ You are not evaluating candidates yet.
 You are not trying to solve the whole formula.
 You are not allowed to mention any candidate operation.
 
-### Current Operator Definition
+### Operator Definition Note
 
 {definition_section}
 
@@ -143,6 +143,12 @@ The JSON object must have exactly this shape:
 
 {
   "observations": {
+    "pattern_definitions": [
+      {
+        "pattern": "",
+        "definition": ""
+      }
+    ],
     "current_trace_patterns": "",
     "diff_patterns": "",
     "cross_column_relationships": "",
@@ -152,6 +158,27 @@ The JSON object must have exactly this shape:
 }
 
 ### Field Instructions
+
+#### observations.pattern_definitions
+
+Return a list of the strongest named patterns you are using in the rest of the observation response.
+
+Each item must contain:
+- `pattern`: a short exact label for the pattern;
+- `definition`: the exact transformation or relationship the label means.
+
+Do not invent vague names.
+Do not use labels without definitions.
+Do not omit the exact mapping.
+
+Good:
+`{"pattern":"left-by-2 slice","definition":"IN b5..b1 maps to OUT b7..b3"}`
+
+Good:
+`{"pattern":"constant low bits","definition":"OUT b1..b0 is constantly 00 across all visible rows"}`
+
+Bad:
+`{"pattern":"shift pattern","definition":"there is some shift-like behavior"}`
 
 #### observations.current_trace_patterns
 

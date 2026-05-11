@@ -17,8 +17,8 @@ class TestLLMConfig:
         config = LLMConfig(model="test-model")
         assert config.model == "test-model"
         assert config.base_url == "http://localhost:11434/v1"
-        assert config.api_key == "unused"
-        assert config.timeout == 120
+        assert config.api_key == "ollama"
+        assert config.timeout == 900
 
     def test_custom_config(self) -> None:
         config = LLMConfig(
@@ -65,6 +65,34 @@ class TestLLMClient:
         assert len(payload["messages"]) == 2
         assert payload["messages"][0]["role"] == "system"
         assert payload["messages"][1]["role"] == "user"
+
+    def test_ollama_defaults_to_high_thinking(self) -> None:
+        client = LLMClient(LLMConfig(model="test-model", provider_name="ollama"))
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+
+        with patch.object(client, "_post", return_value=mock_response) as mock_post:
+            client.chat(system_prompt="sys", user_prompt="user")
+
+        payload = mock_post.call_args[0][0]
+        assert payload["reasoning_effort"] == "high"
+
+    def test_non_ollama_without_explicit_thinking_omits_reasoning_effort(self) -> None:
+        client = LLMClient(
+            LLMConfig(
+                model="test-model",
+                base_url="http://example.com/v1",
+                provider_name="openai",
+            )
+        )
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+
+        with patch.object(client, "_post", return_value=mock_response) as mock_post:
+            client.chat(system_prompt="sys", user_prompt="user")
+
+        payload = mock_post.call_args[0][0]
+        assert "reasoning_effort" not in payload
 
     def test_normalized_response(self) -> None:
         config = LLMConfig(model="test-model")

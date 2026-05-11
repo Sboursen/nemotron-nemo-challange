@@ -11,3 +11,7 @@ Formatting
 - Fix: uv run --frozen ruff check *.py --fix
 - Sort imports: uv run --frozen ruff check --select I *.py --fix
 - Type checking: uv run --frozen mypy *.py
+
+Runtime
+- Long-running `ollama_procedural` runs must always be started with `nohup` and redirected to a log file under `ollama_procedural/.tmp/logs/`.
+- The default `ollama_procedural` LLM request timeout is 900 seconds.

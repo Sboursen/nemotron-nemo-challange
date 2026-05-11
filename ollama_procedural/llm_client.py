@@ -19,11 +19,11 @@ class LLMConfig:
     model: str
     base_url: str = "http://localhost:11434/v1"
     api_key: str = "ollama"
-    timeout: int = 240
+    timeout: int = 900
     provider_name: str = ""
     temperature: float = 0.2
     top_p: float = 0.95
-    thinking: ThinkingSetting = "high"
+    thinking: ThinkingSetting = None
     options: dict[str, Any] = field(default_factory=dict)
 
 
@@ -74,7 +74,7 @@ class LLMClient:
             payload["top_k"] = top_k
 
         reasoning_effort = self._normalize_reasoning_effort(
-            self.config.thinking if thinking is None else thinking
+            self._resolve_thinking(thinking)
         )
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
@@ -105,6 +105,21 @@ class LLMClient:
 
         content = raw["choices"][0]["message"]["content"].strip()
         return LLMResponse(content=content, raw=raw)
+
+    def _resolve_thinking(self, thinking: ThinkingSetting) -> ThinkingSetting:
+        if thinking is not None:
+            return thinking
+        if self.config.thinking is not None:
+            return self.config.thinking
+        if self._is_ollama_provider():
+            return "high"
+        return None
+
+    def _is_ollama_provider(self) -> bool:
+        provider_name = self.config.provider_name.strip().lower()
+        if provider_name:
+            return provider_name == "ollama"
+        return self.config.base_url.startswith("http://localhost:11434")
 
     def _normalize_reasoning_effort(self, thinking: ThinkingSetting) -> str | None:
         if thinking is None:

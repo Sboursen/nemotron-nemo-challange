@@ -1,28 +1,17 @@
-"""Step-packet rendering for procedural CoT generation."""
+"""Phase-specific rendering for procedural CoT generation."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from .candidates import (
-    Candidate,
-    VisibleCandidate,
-    analyze_diff_column,
-    format_exact_near_row_summaries,
-    format_full_match_summaries,
-    format_partial_block_summaries,
-)
-
-RenderCandidate = Candidate | VisibleCandidate
+from .candidates import VisibleCandidate, format_exact_near_row_summaries
+from .candidates import analyze_diff_column
+from .pattern_engine import extract_patterns, render_pattern_summaries, select_patterns
+from .prompts import get_operator_definition
 
 
-@dataclass
-class StepPacket:
-    """A fully rendered step packet."""
-
-    step_number: int
-    step_label: str
-    rendered: str
+def xor_bits(a: str, b: str) -> str:
+    if len(a) != 8 or len(b) != 8:
+        return "?"
+    return "".join("0" if a[i] == b[i] else "1" for i in range(8))
 
 
 def _render_table(
@@ -30,7 +19,6 @@ def _render_table(
     example_rows: list[list[str]],
     target_row: list[str],
 ) -> str:
-    """Render a compact markdown table."""
     header = "| Row | " + " | ".join(headers) + " |"
     sep = "| --- | " + " | ".join(["---"] * len(headers)) + " |"
     lines = [header, sep]
@@ -40,138 +28,126 @@ def _render_table(
     return "\n".join(lines)
 
 
-def xor_bits(a: str, b: str) -> str:
-    """Return XOR of two 8-bit strings, or '?' if invalid."""
-    if len(a) != 8 or len(b) != 8:
-        return "?"
-    return "".join("0" if a[i] == b[i] else "1" for i in range(8))
-
-
-def _render_candidate_table(
-    candidate: RenderCandidate,
+def _collect_observation_columns(
     in_values: list[str],
     out_values: list[str],
-    example_count: int,
-    is_preferred: bool = False,
-) -> str:
-    sections = []
-    title = f"#### Candidate: {candidate.label}"
-    if is_preferred:
-        title += " (Preferred)"
-    sections.append(title)
-
-    headers = ["IN", "OUT", candidate.label, "Diff_OUT", "Matching Bits"]
-    rows = []
-
-    diffs_per_row = []
-
-    for i in range(example_count):
-        val_in = in_values[i]
-        val_out = out_values[i]
-        val_cand = candidate.values[i] if i < len(candidate.values) else "?"
-        diff_out = xor_bits(val_cand, val_out)
-
-        matching_bits = []
-        if diff_out != "?":
-            diffs_per_row.append(diff_out)
-            for b_idx in range(8):
-                if diff_out[b_idx] == "0":
-                    matching_bits.append(f"b{7 - b_idx}")
-
-        match_str = ", ".join(matching_bits) if matching_bits else "-"
-        rows.append([val_in, val_out, val_cand, diff_out, match_str])
-
-    val_in_t = in_values[example_count] if example_count < len(in_values) else "?"
-    val_out_t = out_values[example_count] if example_count < len(out_values) else "?"
-    val_cand_t = (
-        candidate.values[example_count]
-        if example_count < len(candidate.values)
-        else "?"
-    )
-
-    target_row = [val_in_t, val_out_t, val_cand_t, "?", "?"]
-
-    sections.append(_render_table(headers, rows, target_row))
-
-    if diffs_per_row:
-        analysis = analyze_diff_column(diffs_per_row)
-        sections.append(
-            f"- **Full-match summaries**: {format_full_match_summaries(analysis)}"
-        )
-        sections.append(
-            "- **Maximal partial-support block summaries**: "
-            f"{format_partial_block_summaries(analysis)}"
-        )
-        sections.append(
-            f"- **Exact/near row summaries**: {format_exact_near_row_summaries(analysis)}"
-        )
-
-    return "\n\n".join(sections)
+    previous_steps: dict[str, list[str]],
+) -> dict[str, list[str]]:
+    columns = {"IN": in_values, "OUT": out_values}
+    columns.update(previous_steps)
+    return columns
 
 
-def render_step_packet(
+def render_observation_packet(
     *,
     step_number: int,
     step_label: str,
-    preferred: RenderCandidate,
-    positives: list[RenderCandidate],
-    negatives: list[RenderCandidate],
     in_values: list[str],
     out_values: list[str],
     previous_steps: dict[str, list[str]],
     example_count: int,
-) -> StepPacket:
-    """Render a full step packet with multi-table layout."""
-    sections: list[str] = []
-
-    # --- Header ---
-    sections.append(f"### Step {step_number}: {step_label}")
-
-    # --- Current State Table ---
-    state_headers = ["IN", "OUT"]
-    state_example_rows: list[list[str]] = []
-    state_target_row: list[str] = []
-
-    for step_name in previous_steps.keys():
-        state_headers.append(step_name)
-
-    for i in range(example_count):
-        row = [in_values[i], out_values[i]]
-        for step_vals in previous_steps.values():
-            row.append(step_vals[i] if i < len(step_vals) else "?")
-        state_example_rows.append(row)
-
-    state_target_row = [
-        in_values[example_count] if example_count < len(in_values) else "?",
-        out_values[example_count] if example_count < len(out_values) else "?",
-    ]
-    for step_vals in previous_steps.values():
-        state_target_row.append(
-            step_vals[example_count] if example_count < len(step_vals) else "?"
+) -> str:
+    sections = [f"### {step_label}", "#### Current Visible Trace"]
+    state_headers = ["IN", "OUT", *previous_steps.keys()]
+    example_rows: list[list[str]] = []
+    for row_index in range(example_count):
+        row = [in_values[row_index], out_values[row_index]]
+        row.extend(
+            values[row_index] if row_index < len(values) else "?"
+            for values in previous_steps.values()
         )
-
-    sections.append("#### Current State")
-    sections.append(_render_table(state_headers, state_example_rows, state_target_row))
-
-    # --- Candidates ---
-    all_candidates = (
-        [(preferred, True)]
-        + [(p, False) for p in positives]
-        + [(n, False) for n in negatives]
+        example_rows.append(row)
+    target_row = [in_values[example_count], out_values[example_count]]
+    target_row.extend(
+        values[example_count] if example_count < len(values) else "?"
+        for values in previous_steps.values()
     )
-    for cand, is_pref in all_candidates:
-        sections.append(
-            _render_candidate_table(
-                cand,
-                in_values,
-                out_values,
-                example_count,
-                is_preferred=is_pref,
+    sections.append(_render_table(state_headers, example_rows, target_row))
+
+    if previous_steps:
+        sections.append("#### Current-State Diff Columns")
+        diff_headers = [f"Diff_{name}_OUT" for name in previous_steps]
+        diff_rows: list[list[str]] = []
+        for row_index in range(example_count):
+            diff_rows.append(
+                [xor_bits(values[row_index], out_values[row_index]) for values in previous_steps.values()]
             )
+        sections.append(
+            _render_table(diff_headers, diff_rows, ["?" for _ in diff_headers])
         )
+        for step_name, values in previous_steps.items():
+            analysis = analyze_diff_column(
+                [xor_bits(values[row_index], out_values[row_index]) for row_index in range(example_count)]
+            )
+            sections.append(
+                f"- Secondary evidence for {step_name}: {format_exact_near_row_summaries(analysis)}"
+            )
 
-    return StepPacket(
-        step_number=step_number,
-        step_label=step_label,
-        rendered="\n\n".join(sections),
+    patterns = select_patterns(
+        extract_patterns(
+            _collect_observation_columns(in_values, out_values, previous_steps),
+            example_count=example_count,
+        ),
+        target_column="OUT",
     )
+    sections.append("#### Explicit Pattern Summaries")
+    pattern_lines = render_pattern_summaries(patterns)
+    sections.extend(pattern_lines or ["No strong explicit pattern summaries were detected."])
+    return "\n\n".join(sections)
+
+
+def render_candidate_packet(
+    *,
+    step_number: int,
+    step_label: str,
+    shown_candidates: list[VisibleCandidate],
+    in_values: list[str],
+    out_values: list[str],
+    previous_steps: dict[str, list[str]],
+    previous_step_expressions: dict[str, str],
+    example_count: int,
+) -> str:
+    sections = [f"### {step_label}"]
+    for candidate in shown_candidates:
+        sections.append(f"#### Candidate Expression: {candidate.expression}")
+        definition = get_operator_definition(candidate.expression)
+        if definition:
+            sections.append(definition)
+        headers = ["IN", candidate.expression]
+        rows = [
+            [in_values[row_index], candidate.values[row_index]] for row_index in range(example_count)
+        ]
+        target_row = [in_values[example_count], candidate.values[example_count]]
+        sections.append(_render_table(headers, rows, target_row))
+
+        basis = [
+            name for name, expression in previous_step_expressions.items() if expression == candidate.expression
+        ]
+        if basis:
+            sections.append(f"Basis: {', '.join(basis)}")
+
+        columns = {
+            "IN": in_values,
+            "OUT": out_values,
+            candidate.expression: candidate.values,
+            **previous_steps,
+        }
+        all_patterns = extract_patterns(columns, example_count=example_count)
+        patterns = select_patterns(
+            all_patterns,
+            required_columns={candidate.expression},
+            target_column="OUT",
+        )
+        if not patterns:
+            patterns = select_patterns(
+                all_patterns,
+                required_columns={candidate.expression},
+            )
+        sections.extend(render_pattern_summaries(patterns, limit=4))
+
+        diff_out = [xor_bits(candidate.values[row_index], out_values[row_index]) for row_index in range(example_count)]
+        analysis = analyze_diff_column(diff_out)
+        sections.append(
+            f"Secondary diff evidence: {format_exact_near_row_summaries(analysis)}"
+        )
+    return "\n\n".join(sections)

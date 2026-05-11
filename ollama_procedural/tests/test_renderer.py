@@ -1,107 +1,94 @@
-"""Tests for step-packet rendering."""
+"""Tests for phase packet rendering."""
 
 from __future__ import annotations
 
-import pytest
-
-from ollama_procedural.candidates import Candidate, VisibleCandidate
-from ollama_procedural.renderer import render_step_packet, StepPacket
-from ollama_procedural.residuals import ResidualMask
+from ollama_procedural.candidates import VisibleCandidate
+from ollama_procedural.renderer import render_candidate_packet, render_observation_packet
 
 
-class TestRenderStepPacket:
-    @pytest.fixture()
-    def sample_packet(self) -> StepPacket:
-        mask = ResidualMask(("0", "0", "0", "0", "0", "0", "0", "0"))
-        winner = Candidate(
-            node_id=1,
-            operator="SHL",
-            amount=1,
-            label="SHL_1",
-            values=["10100010", "10100010", "?"],
-            support=mask,
-            is_on_formula=True,
-        )
-        negs = [
-            Candidate(
-                node_id=-1,
-                operator="NOT",
-                amount=None,
-                label="NOT",
-                values=["01001110", "00001111", "?"],
-                support=ResidualMask.unknown(),
-                is_on_formula=False,
-            )
-        ]
-        return render_step_packet(
-            step_number=1,
-            step_label="Step A",
-            preferred=winner,
-            positives=[],
-            negatives=negs,
-            in_values=["10110001", "11110000", "10101010"],
-            out_values=["10100010", "00100010", "?"],
-            previous_steps={},
-            example_count=2,
-        )
+def _candidate() -> VisibleCandidate:
+    return VisibleCandidate(
+        label="NOT_SHL_7",
+        expression="NOT_SHL_7(IN)",
+        values=["10101110", "00010010", "?"],
+        operator="NOT_SHL",
+        amount=7,
+        is_on_formula=True,
+        consumed_node_ids=(2, 3),
+        source_node_ids=(2, 3),
+    )
 
-    def test_packet_has_current_state_table(self, sample_packet: StepPacket) -> None:
-        text = sample_packet.rendered
-        assert "IN" in text
-        assert "OUT" in text
 
-    def test_packet_has_candidate_tables(self, sample_packet: StepPacket) -> None:
-        text = sample_packet.rendered
-        assert "#### Candidate: SHL_1 (Preferred)" in text
-        assert "#### Candidate: NOT" in text
+def test_observation_packet_is_candidate_blind_and_contains_patterns() -> None:
+    packet = render_observation_packet(
+        step_number=1,
+        step_label="Step A",
+        in_values=["10110001", "11110000", "10101010"],
+        out_values=["10101110", "00010010", "?"],
+        previous_steps={"Step Z": ["10110001", "11110000", "10101010"]},
+        example_count=2,
+    )
+    assert "#### Current Visible Trace" in packet
+    assert "Current-State Diff Columns" in packet
+    assert "Explicit Pattern Summaries" in packet
+    assert "Pattern P1:" in packet
+    assert "Candidate Expression" not in packet
+    assert "OUT b1..b0 -> IN" not in packet
 
-    def test_packet_has_diff_out_and_visible_summaries(
-        self, sample_packet: StepPacket
-    ) -> None:
-        text = sample_packet.rendered
-        assert "Diff_OUT" in text
-        assert "Matching Bits" in text
-        assert "Full-match summaries" in text
-        assert "Maximal partial-support block summaries" in text
-        assert "Exact/near row summaries" in text
-        assert "- **Full-match summaries**: b6, b5, b4, b3, b2, b1, b0" in text
-        assert "Partial match bits" not in text
 
-    def test_packet_includes_example_and_target_rows(
-        self, sample_packet: StepPacket
-    ) -> None:
-        text = sample_packet.rendered
-        assert "Target" in text
+def test_candidate_packet_uses_simplified_table_and_operator_definition() -> None:
+    packet = render_candidate_packet(
+        step_number=1,
+        step_label="Step A",
+        shown_candidates=[_candidate()],
+        in_values=["10110001", "11110000", "10101010"],
+        out_values=["10101110", "00010010", "?"],
+        previous_steps={},
+        previous_step_expressions={},
+        example_count=2,
+    )
+    assert "#### Candidate Expression: NOT_SHL_7(IN)" in packet
+    assert "| Row | IN | NOT_SHL_7(IN) |" in packet
+    assert "**NOT_SHL_7**" in packet or "Pattern P1:" in packet
+    assert "### Step A" in packet
+    assert "Diff_Step A" not in packet
 
-    def test_packet_includes_raw_bitstrings(self, sample_packet: StepPacket) -> None:
-        text = sample_packet.rendered
-        assert "10110001" in text  # Input bitstring
 
-    def test_step_label_in_packet(self, sample_packet: StepPacket) -> None:
-        text = sample_packet.rendered
-        assert "Step A" in text
+def test_candidate_packet_includes_pattern_summaries() -> None:
+    packet = render_candidate_packet(
+        step_number=1,
+        step_label="Step A",
+        shown_candidates=[_candidate()],
+        in_values=["10110001", "11110000", "10101010"],
+        out_values=["10101110", "00010010", "?"],
+        previous_steps={},
+        previous_step_expressions={},
+        example_count=2,
+    )
+    assert "Pattern P1:" in packet
+    assert "Secondary diff evidence:" in packet
 
-    def test_packet_accepts_visible_candidates_directly(self) -> None:
-        packet = render_step_packet(
-            step_number=1,
-            step_label="Step A: NOT_SHL_7(IN)",
-            preferred=VisibleCandidate(
-                label="NOT_SHL_7",
-                expression="NOT_SHL_7(IN)",
-                values=["10101110", "00010010", "?"],
-                operator="NOT_SHL",
-                amount=7,
-                is_on_formula=True,
-                consumed_node_ids=(2, 3),
-                source_node_ids=(2, 3),
-            ),
-            positives=[],
-            negatives=[],
-            in_values=["10110001", "11110000", "10101010"],
-            out_values=["10101110", "00010010", "?"],
-            previous_steps={},
-            example_count=2,
-        )
 
-        assert "#### Candidate: NOT_SHL_7 (Preferred)" in packet.rendered
-        assert "### Step 1: Step A: NOT_SHL_7(IN)" in packet.rendered
+def test_candidate_packet_avoids_repeating_global_in_to_out_patterns() -> None:
+    candidate = VisibleCandidate(
+        label="ROTL_5",
+        expression="ROTL_5(IN)",
+        values=["01110011", "01101111", "01000000"],
+        operator="ROTL",
+        amount=5,
+        is_on_formula=True,
+        consumed_node_ids=(1,),
+        source_node_ids=(1,),
+    )
+    packet = render_candidate_packet(
+        step_number=1,
+        step_label="Step A",
+        shown_candidates=[candidate],
+        in_values=["10011011", "01111011", "00000010"],
+        out_values=["10101011", "10110111", "?"],
+        previous_steps={},
+        previous_step_expressions={},
+        example_count=2,
+    )
+    assert "ROTL_5(IN) b2..b0 -> OUT b2..b0" in packet
+    assert "IN b5..b3 -> OUT b2..b0" not in packet
