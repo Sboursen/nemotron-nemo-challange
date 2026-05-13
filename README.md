@@ -32,10 +32,10 @@ uv run python3 train_sft.py
 uv run modal run upload_adapter.py
 ```
 
-## Ollama Procedural
+## Procedural Reasoner
 
 Run the procedural trace generator via the package entrypoint:
 
 ```sh
-uv run --frozen python -m ollama_procedural.generator
+uv run --frozen python -m procedural_reasoner.generator_v2
 ```

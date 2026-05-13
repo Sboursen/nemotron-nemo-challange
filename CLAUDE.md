@@ -13,5 +13,5 @@ Formatting
 - Type checking: uv run --frozen mypy *.py
 
 Runtime
-- Long-running `ollama_procedural` runs must always be started with `nohup` and redirected to a log file under `ollama_procedural/.tmp/logs/`.
-- The default `ollama_procedural` LLM request timeout is 900 seconds.
+- Long-running `procedural_reasoner` runs must always be started with `nohup` and redirected to a log file under `procedural_reasoner/.tmp/logs/`.
+- The default `procedural_reasoner` LLM request timeout is 900 seconds.
