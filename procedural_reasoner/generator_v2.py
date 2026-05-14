@@ -5,11 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from .candidates import (
@@ -17,15 +15,22 @@ from .candidates import (
     build_negative_vocabulary,
     build_visible_candidate_ranking,
     build_visible_frontier,
+    build_visible_source_values,
 )
 from .cot_renderer import FinalCotStep, render_final_cot
 from .dag import build_dag
-from .evidence import TraceSnapshot, build_trace_snapshot
+from .evidence import (
+    CandidateEvidenceBundle,
+    ObservationEvidenceBundle,
+    TraceSnapshot,
+    build_candidate_evidence_bundle,
+    build_observation_evidence_bundle,
+    build_trace_snapshot,
+)
 from .evaluator import Evaluator, _execute_op
 from .formula import parse_formula
 from .investigation_loader import InvestigationRow, load_investigation_rows
 from .llm_client import LLMClient, LLMConfig
-from .pattern_engine import extract_patterns, render_pattern_summaries, select_patterns
 from .prompts import (
     REASONER_SYSTEM_PROMPT,
     build_candidates_prompt,
@@ -68,24 +73,73 @@ class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class PatternClaimExample(_StrictModel):
+    row: int
+    source_value: str
+    target_value: str
+    observed_bits: str
+
+
+class ObservationPatternClaim(_StrictModel):
+    claim_id: str
+    pattern_refs: list[str] = Field(min_length=1)
+    matched_examples: list[PatternClaimExample]
+    excluded_examples: list[PatternClaimExample]
+    claim: str
+
+
+class HypothesisExample(_StrictModel):
+    row: int
+    input: str
+    output: str
+    claim: str
+
+
+class OperationHypothesis(_StrictModel):
+    hypothesis_id: str
+    name: str
+    family_tags: list[str] = Field(min_length=1)
+    parameter_guess: list[int | str]
+    evidence_refs: list[str] = Field(min_length=1)
+    supported_rows: list[int]
+    excluded_rows: list[int]
+    matched_examples: list[HypothesisExample]
+    excluded_examples: list[HypothesisExample]
+    transformation_description: str
+
+
 class ObservationFields(_StrictModel):
-    pattern_definitions: list[dict[str, str]] = Field(min_length=1)
-    current_trace_patterns: str
-    diff_patterns: str
-    cross_column_relationships: str
-    row_exceptions: str
-    current_operation_hypothesis: str
+    pattern_claims: list[ObservationPatternClaim] = Field(min_length=1)
+    operation_hypotheses: list[OperationHypothesis] = Field(min_length=1)
 
 
 class ObservationResponse(_StrictModel):
     observations: ObservationFields
 
 
+class CandidateMatchedExample(_StrictModel):
+    row: int
+    candidate_value: str
+    target_value: str
+    why_it_matches: str
+
+
+class CandidateExcludedExample(_StrictModel):
+    row: int
+    candidate_value: str
+    target_value: str
+    why_it_fails: str
+
+
 class CandidateEvaluation(_StrictModel):
     label: str
     expression: str
-    support: Literal["strong", "medium", "weak"]
     fit: str
+    observation_refs: list[str]
+    candidate_refs: list[str] = Field(min_length=1)
+    matched_examples: list[CandidateMatchedExample]
+    excluded_examples: list[CandidateExcludedExample]
+    limitations: str
 
 
 class CandidateResponse(_StrictModel):
@@ -113,6 +167,7 @@ class GenerationStepRecord:
     preferred_expression: str
     step_identity: StepIdentity
     trace_snapshot: TraceSnapshot
+    ranked_candidates: list[CandidateRecord] = field(default_factory=list)
     shown_candidates: list[CandidateRecord] = field(default_factory=list)
     observation_record: ObservationRecord | None = None
     candidate_evaluations: list[CandidateEvaluationRecord] = field(default_factory=list)
@@ -190,7 +245,7 @@ def _build_competitor_set(
     *,
     preferred: VisibleCandidate,
     positive_candidates: list[VisibleCandidate],
-    visible_frontier: list[VisibleCandidate],
+    visible_source_values: dict[str, list[str]],
 ) -> list[VisibleCandidate]:
     shown: list[VisibleCandidate] = []
     seen: set[str] = set()
@@ -206,9 +261,7 @@ def _build_competitor_set(
         add(candidate)
 
     vocabulary = build_negative_vocabulary(
-        available_values={
-            candidate.expression: candidate.values for candidate in visible_frontier
-        },
+        visible_source_values=visible_source_values,
         exclude_expressions=seen,
     )
     competitor_labels: list[str] = []
@@ -261,28 +314,185 @@ def _require_valid_response(phase_name: str, validation: ValidationResult) -> No
 def _build_observation_record(
     *,
     step_identity: StepIdentity,
-    trace_snapshot: TraceSnapshot,
+    evidence_bundle: ObservationEvidenceBundle,
     preferred_expression: str,
 ) -> ObservationRecord:
-    patterns = select_patterns(
-        extract_patterns(
-            {
-                column.key: list(column.values)
-                for column in [
-                    *trace_snapshot.visible_columns,
-                    *trace_snapshot.diff_columns,
-                ]
-            },
-            example_count=trace_snapshot.example_count,
-        ),
-        target_column="OUT",
-    )
     return ObservationRecord(
         step=step_identity,
         target_expression=preferred_expression,
-        trace_snapshot=trace_snapshot,
-        pattern_summaries=tuple(render_pattern_summaries(patterns)),
+        evidence_bundle=evidence_bundle,
     )
+
+
+def _available_observation_evidence_refs(
+    bundle: ObservationEvidenceBundle,
+) -> set[str]:
+    return {
+        *(pattern.pattern_id for pattern in bundle.pattern_definitions),
+        *(relation.relation_id for relation in bundle.relation_evidence),
+    }
+
+
+def _sort_ref_key(ref: str) -> tuple[str, int | str]:
+    prefix = ref[:1]
+    suffix = ref[1:]
+    return prefix, int(suffix) if suffix.isdigit() else suffix
+
+
+def _candidate_local_refs(bundle: CandidateEvidenceBundle) -> set[str]:
+    return {
+        *(pattern.pattern_id for pattern in bundle.pattern_definitions),
+        *(relation.relation_id for relation in bundle.relation_evidence),
+    }
+
+
+def _candidate_row_support(
+    bundle: CandidateEvidenceBundle,
+) -> tuple[set[int], set[int]]:
+    matched_rows = {
+        *(
+            row
+            for pattern in bundle.pattern_definitions
+            for row in pattern.supported_rows
+        ),
+        *(
+            example.row
+            for relation in bundle.relation_evidence
+            for example in relation.matched_examples
+        ),
+    }
+    excluded_rows = {
+        *(
+            row
+            for pattern in bundle.pattern_definitions
+            for row in pattern.excluded_rows
+        ),
+        *(
+            example.row
+            for relation in bundle.relation_evidence
+            for example in relation.excluded_examples
+        ),
+    }
+    return matched_rows, excluded_rows
+
+
+def _candidate_family_tags(candidate: CandidateRecord) -> set[str]:
+    tags = {candidate.base_operator.lower()}
+    if candidate.base_operator in {"SHL", "SHR"}:
+        tags.add("shift")
+    if candidate.base_operator in {"ROTL", "ROTR"}:
+        tags.add("rotate")
+    if candidate.base_operator in {"SHL", "ROTL"}:
+        tags.add("left")
+    if candidate.base_operator in {"SHR", "ROTR"}:
+        tags.add("right")
+    if candidate.is_negated:
+        tags.add("invert")
+    return tags
+
+
+def _attach_observation_refs_to_candidate(
+    candidate: CandidateRecord,
+    observation_payload: dict | str | None,
+) -> CandidateRecord:
+    bundle = candidate.evidence_bundle
+    if not isinstance(bundle, CandidateEvidenceBundle) or not isinstance(
+        observation_payload, dict
+    ):
+        return candidate
+
+    observations = observation_payload.get("observations")
+    if not isinstance(observations, dict):
+        return candidate
+
+    refs = set(bundle.observation_refs)
+    matched_rows, excluded_rows = _candidate_row_support(bundle)
+    family_tags = _candidate_family_tags(candidate)
+
+    for claim in observations.get("pattern_claims", []):
+        if not isinstance(claim, dict):
+            continue
+        claim_id = claim.get("claim_id")
+        pattern_refs = set(claim.get("pattern_refs", []))
+        claim_matched_rows = {
+            example.get("row")
+            for example in claim.get("matched_examples", [])
+            if isinstance(example, dict) and isinstance(example.get("row"), int)
+        }
+        claim_excluded_rows = {
+            example.get("row")
+            for example in claim.get("excluded_examples", [])
+            if isinstance(example, dict) and isinstance(example.get("row"), int)
+        }
+        if (
+            isinstance(claim_id, str)
+            and pattern_refs & refs
+            and (
+                matched_rows & claim_matched_rows
+                or excluded_rows & claim_excluded_rows
+                or matched_rows & claim_excluded_rows
+                or excluded_rows & claim_matched_rows
+            )
+        ):
+            refs.add(claim_id)
+
+    for hypothesis in observations.get("operation_hypotheses", []):
+        if not isinstance(hypothesis, dict):
+            continue
+        hypothesis_id = hypothesis.get("hypothesis_id")
+        hypothesis_tags = {
+            tag.strip().lower()
+            for tag in hypothesis.get("family_tags", [])
+            if isinstance(tag, str) and tag.strip()
+        }
+        parameter_guess = hypothesis.get("parameter_guess")
+        evidence_refs = set(hypothesis.get("evidence_refs", []))
+        amount_match = True
+        if candidate.amount is not None and isinstance(parameter_guess, list):
+            amount_match = (
+                candidate.amount in parameter_guess
+                or str(candidate.amount) in parameter_guess
+            )
+        if (
+            isinstance(hypothesis_id, str)
+            and hypothesis_tags <= family_tags
+            and amount_match
+            and evidence_refs & refs
+        ):
+            refs.add(hypothesis_id)
+
+    return replace(
+        candidate,
+        evidence_bundle=replace(
+            bundle, observation_refs=tuple(sorted(refs, key=_sort_ref_key))
+        ),
+    )
+
+
+def _allowed_observation_refs(
+    candidates: list[CandidateRecord],
+) -> dict[tuple[str, str], set[str]]:
+    allowed: dict[tuple[str, str], set[str]] = {}
+    for candidate in candidates:
+        bundle = candidate.evidence_bundle
+        if isinstance(bundle, CandidateEvidenceBundle):
+            allowed[(candidate.label, candidate.expression)] = set(
+                bundle.observation_refs
+            )
+    return allowed
+
+
+def _allowed_candidate_refs(
+    candidates: list[CandidateRecord],
+) -> dict[tuple[str, str], set[str]]:
+    allowed: dict[tuple[str, str], set[str]] = {}
+    for candidate in candidates:
+        bundle = candidate.evidence_bundle
+        if isinstance(bundle, CandidateEvidenceBundle):
+            allowed[(candidate.label, candidate.expression)] = _candidate_local_refs(
+                bundle
+            )
+    return allowed
 
 
 def _build_candidate_evaluations(
@@ -299,15 +509,44 @@ def _build_candidate_evaluations(
             continue
         label = candidate.get("label")
         expression = candidate.get("expression")
-        support = candidate.get("support")
         fit = candidate.get("fit")
-        if all(isinstance(value, str) for value in (label, expression, support, fit)):
+        observation_refs = candidate.get("observation_refs")
+        candidate_refs = candidate.get("candidate_refs")
+        matched_examples = candidate.get("matched_examples")
+        excluded_examples = candidate.get("excluded_examples")
+        limitations = candidate.get("limitations")
+        if (
+            all(
+                isinstance(value, str)
+                for value in (label, expression, fit, limitations)
+            )
+            and isinstance(observation_refs, list)
+            and isinstance(candidate_refs, list)
+            and isinstance(matched_examples, list)
+            and isinstance(excluded_examples, list)
+        ):
             records.append(
                 CandidateEvaluationRecord(
                     label=label,
                     expression=expression,
-                    support=support,
                     fit=fit,
+                    observation_refs=tuple(
+                        ref for ref in observation_refs if isinstance(ref, str)
+                    ),
+                    candidate_refs=tuple(
+                        ref for ref in candidate_refs if isinstance(ref, str)
+                    ),
+                    matched_examples=tuple(
+                        example
+                        for example in matched_examples
+                        if isinstance(example, dict)
+                    ),
+                    excluded_examples=tuple(
+                        example
+                        for example in excluded_examples
+                        if isinstance(example, dict)
+                    ),
+                    limitations=limitations,
                 )
             )
     return records
@@ -433,7 +672,9 @@ def write_problem_artifacts(
                 json.dumps(asdict(step.compaction_record), indent=2), encoding="utf-8"
             )
 
-        _write_text_artifact(step_dir / "observation_prompt.md", step.observation_prompt)
+        _write_text_artifact(
+            step_dir / "observation_prompt.md", step.observation_prompt
+        )
         _write_text_artifact(
             step_dir / "observation_response.txt", step.observation_raw_response
         )
@@ -504,16 +745,59 @@ def generate_cot_v2(
         if not visible_frontier:
             break
 
-        ranking = build_visible_candidate_ranking(
-            visible_candidates=visible_frontier[:SCHEDULER_POOL_SIZE],
+        visible_source_values = build_visible_source_values(
+            in_values=in_arr,
+            previous_steps=previous_steps,
+        )
+        step_num += 1
+        step_identity = build_step_identity(step_num)
+        trace_snapshot = build_trace_snapshot(
+            step_identity,
+            in_values=in_arr,
             out_values=out_arr,
             previous_steps=previous_steps,
             example_count=example_count,
         )
+        observation_evidence_bundle = build_observation_evidence_bundle(trace_snapshot)
+        scheduler_pool = visible_frontier[:SCHEDULER_POOL_SIZE]
+        candidate_evidence_bundles = {
+            (candidate.label, candidate.expression): build_candidate_evidence_bundle(
+                candidate_label=candidate.label,
+                candidate_expression=candidate.expression,
+                candidate_values=candidate.values,
+                in_values=in_arr,
+                out_values=out_arr,
+                previous_steps=previous_steps,
+                example_count=example_count,
+                observation_bundle=observation_evidence_bundle,
+            )
+            for candidate in scheduler_pool
+        }
+
+        ranking = build_visible_candidate_ranking(
+            visible_candidates=scheduler_pool,
+            visible_source_values=visible_source_values,
+            out_values=out_arr,
+            previous_steps=previous_steps,
+            example_count=example_count,
+            candidate_evidence_bundles=candidate_evidence_bundles,
+        )
         preferred_visible = ranking.preferred.candidate
         positives = [entry.candidate for entry in ranking.positives]
-        step_num += 1
-        step_identity = build_step_identity(step_num)
+        ranked_entries = [ranking.preferred, *ranking.positives]
+        ranked_candidate_records = [
+            build_candidate_record(
+                entry.candidate,
+                evidence_bundle=candidate_evidence_bundles[
+                    (entry.candidate.label, entry.candidate.expression)
+                ],
+            )
+            for entry in ranked_entries
+        ]
+        ranked_candidate_record_map = {
+            (record.label, record.expression): record
+            for record in ranked_candidate_records
+        }
         next_processed_node_ids = processed_node_ids | set(
             preferred_visible.consumed_node_ids
         )
@@ -531,42 +815,42 @@ def generate_cot_v2(
             },
         )
 
-        preferred_candidate_record = build_candidate_record(preferred_visible)
+        observation_record = _build_observation_record(
+            step_identity=step_identity,
+            evidence_bundle=observation_evidence_bundle,
+            preferred_expression=preferred_visible.expression,
+        )
         shown_candidates = _build_competitor_set(
             preferred=preferred_visible,
             positive_candidates=positives,
-            visible_frontier=visible_frontier,
+            visible_source_values=visible_source_values,
         )
-        shown_candidate_records = [
-            build_candidate_record(candidate) for candidate in shown_candidates
-        ]
-        trace_snapshot = build_trace_snapshot(
-            step_identity,
-            in_values=in_arr,
-            out_values=out_arr,
-            previous_steps=previous_steps,
-            example_count=example_count,
-        )
-        observation_record = _build_observation_record(
-            step_identity=step_identity,
-            trace_snapshot=trace_snapshot,
-            preferred_expression=preferred_visible.expression,
-        )
-
+        shown_candidate_records: list[CandidateRecord] = []
+        for candidate in shown_candidates:
+            record = ranked_candidate_record_map.get(
+                (candidate.label, candidate.expression)
+            )
+            if record is None:
+                record = build_candidate_record(
+                    candidate,
+                    evidence_bundle=build_candidate_evidence_bundle(
+                        candidate_label=candidate.label,
+                        candidate_expression=candidate.expression,
+                        candidate_values=candidate.values,
+                        in_values=in_arr,
+                        out_values=out_arr,
+                        previous_steps=previous_steps,
+                        example_count=example_count,
+                        observation_bundle=observation_evidence_bundle,
+                    ),
+                )
+            shown_candidate_records.append(record)
         observation_packet = render_observation_packet_from_record(
             observation_record,
         )
-        candidate_packet = render_candidate_packet_from_records(
-            step_token=step_identity.token,
-            target_expression=preferred_visible.expression,
-            shown_candidates=shown_candidate_records,
-            in_values=in_arr,
-            out_values=out_arr,
-            previous_steps=previous_steps,
-            example_count=example_count,
-        )
         shown_candidate_pairs = [
-            (candidate.label, candidate.expression) for candidate in shown_candidates
+            (candidate.label, candidate.expression)
+            for candidate in shown_candidate_records
         ]
         shown_candidate_expressions = {
             expression for _, expression in shown_candidate_pairs
@@ -576,22 +860,33 @@ def generate_cot_v2(
         candidate_payload: dict | str | None = None
         deduction_payload: dict | str | None = None
         compacted_payload: dict | str | None = None
+        candidate_packet: str | None = None
 
         step_record = GenerationStepRecord(
             step_number=step_num,
             step_label=step_identity.token,
             step_display_label=step_identity.display_label,
             step_expression=preferred_visible.expression,
-            step_values=preferred_candidate_record.values,
+            step_values=tuple(preferred_visible.values),
             preferred_label=preferred_visible.label,
             preferred_expression=preferred_visible.expression,
             step_identity=step_identity,
             trace_snapshot=trace_snapshot,
+            ranked_candidates=ranked_candidate_records,
             shown_candidates=shown_candidate_records,
             observation_record=observation_record,
             scheduler_diagnostics={
                 "packed_score": ranking.preferred.packed_score,
                 "score_vector": list(ranking.preferred.score_vector),
+                "ranked_pool": [
+                    {
+                        "label": entry.candidate.label,
+                        "expression": entry.candidate.expression,
+                        "packed_score": entry.packed_score,
+                        "score_vector": list(entry.score_vector),
+                    }
+                    for entry in ranked_entries
+                ],
                 "close_top_scores": bool(
                     ranking.positives
                     and _close_score(
@@ -621,7 +916,10 @@ def generate_cot_v2(
                 )
                 step_record.observation_raw_response = observation_response.content
                 observation_validation = validate_observation_response(
-                    observation_response.content
+                    observation_response.content,
+                    available_evidence_refs=_available_observation_evidence_refs(
+                        observation_evidence_bundle
+                    ),
                 )
                 observation_payload = _parse_or_keep_raw(
                     observation_response.content,
@@ -629,6 +927,31 @@ def generate_cot_v2(
                 )
                 step_record.observation_response = observation_payload
                 _require_valid_response("Observation response", observation_validation)
+
+                shown_candidate_records = [
+                    _attach_observation_refs_to_candidate(
+                        candidate, observation_payload
+                    )
+                    for candidate in shown_candidate_records
+                ]
+                step_record.shown_candidates = shown_candidate_records
+                preferred_candidate_record = next(
+                    (
+                        candidate
+                        for candidate in shown_candidate_records
+                        if candidate.expression == preferred_visible.expression
+                    ),
+                    ranked_candidate_records[0],
+                )
+                candidate_packet = render_candidate_packet_from_records(
+                    step_token=step_identity.token,
+                    target_expression=preferred_visible.expression,
+                    shown_candidates=shown_candidate_records,
+                    in_values=in_arr,
+                    out_values=out_arr,
+                    previous_steps=previous_steps,
+                    example_count=example_count,
+                )
 
                 active_phase = "candidate"
                 candidate_prompt = build_candidates_prompt(
@@ -649,6 +972,12 @@ def generate_cot_v2(
                 candidate_validation = validate_candidate_response(
                     candidate_response.content,
                     shown_candidates=shown_candidate_pairs,
+                    allowed_observation_refs=_allowed_observation_refs(
+                        shown_candidate_records
+                    ),
+                    allowed_candidate_refs=_allowed_candidate_refs(
+                        shown_candidate_records
+                    ),
                 )
                 candidate_payload = _parse_or_keep_raw(
                     candidate_response.content,
@@ -731,7 +1060,9 @@ def generate_cot_v2(
             compacted_payload,
             expected_chosen_expression=preferred_visible.expression,
         )
-        step_record.candidate_evaluations = _build_candidate_evaluations(candidate_payload)
+        step_record.candidate_evaluations = _build_candidate_evaluations(
+            candidate_payload
+        )
         step_record.deduction_record = _build_deduction_record(deduction_payload)
         step_record.compaction_record = compaction_record
         step_record.observation_response = observation_payload

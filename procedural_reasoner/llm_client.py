@@ -21,7 +21,7 @@ class LLMConfig:
     api_key: str = "ollama"
     timeout: int = 900
     provider_name: str = ""
-    temperature: float = 0.2
+    temperature: float = 0.3
     top_p: float = 0.95
     thinking: ThinkingSetting = None
     options: dict[str, Any] = field(default_factory=dict)

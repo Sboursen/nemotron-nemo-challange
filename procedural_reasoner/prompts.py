@@ -69,14 +69,6 @@ def _format_definition_section_by_keys(definition_keys: tuple[str, ...]) -> str:
     )
 
 
-def _observation_definition_note() -> str:
-    return "No operator definition is available in this phase because the next operator has not been selected yet."
-
-
-def _candidate_definition_note() -> str:
-    return "No global operator definition is provided here. Use any per-candidate definition blocks inside the candidate packet instead."
-
-
 def _render_prompt(template: str, **replacements: str) -> str:
     rendered = template
     for key, value in replacements.items():
@@ -87,12 +79,11 @@ def _render_prompt(template: str, **replacements: str) -> str:
 def build_observations_prompt(
     truth_table: str, target_step_label: str, target_expr: str
 ) -> str:
+    del target_expr
     return _render_prompt(
         OBSERVATIONS_PROMPT_TEMPLATE,
         truth_table=truth_table,
         target_step_label=target_step_label,
-        target_expr=target_expr,
-        definition_section=_observation_definition_note(),
     )
 
 
@@ -102,13 +93,11 @@ def build_candidates_prompt(
     target_step_label: str,
     target_expr: str,
 ) -> str:
+    del target_step_label, target_expr
     return _render_prompt(
         CANDIDATES_PROMPT_TEMPLATE,
         observations_json=observations_json,
         candidate_packet=candidate_packet,
-        target_step_label=target_step_label,
-        target_expr=target_expr,
-        definition_section=_candidate_definition_note(),
     )
 
 

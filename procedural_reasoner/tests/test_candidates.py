@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import procedural_reasoner.candidates as candidates_module
 from procedural_reasoner.dag import build_dag
 from procedural_reasoner.evaluator import Evaluator, _execute_op
 
@@ -9,19 +10,24 @@ from procedural_reasoner.candidates import (
     Candidate,
     CandidateSet,
     VisibleCandidate,
+    VisibleCandidateFeatures,
     analyze_diff_column,
     build_negative_vocabulary,
     build_visible_candidate_ranking,
     build_visible_candidate_features,
+    build_visible_candidate_features_from_evidence_bundle,
     build_visible_frontier,
+    build_visible_source_values,
     build_visible_score_bounds,
     build_visible_score_vector,
+    extract_visible_candidate_features_from_relation_evidence,
     extract_visible_candidate_features,
     generate_negatives,
     pack_visible_score_vector,
     rank_visible_candidates,
     select_winner,
 )
+from procedural_reasoner.evidence import build_candidate_evidence_bundle
 from procedural_reasoner.formula import parse_formula
 from procedural_reasoner.residuals import ResidualMask
 
@@ -327,7 +333,9 @@ class TestVisibleFrontier:
 
 class TestVisibleNegativeVocabulary:
     def test_negative_vocabulary_includes_fused_unary_not_forms(self) -> None:
-        negatives = build_negative_vocabulary(available_values={"IN": ["10110001"]})
+        negatives = build_negative_vocabulary(
+            visible_source_values={"IN": ["10110001"]}
+        )
 
         labels = {candidate.label for candidate in negatives}
         expressions = {candidate.expression for candidate in negatives}
@@ -338,7 +346,7 @@ class TestVisibleNegativeVocabulary:
 
     def test_negative_vocabulary_respects_exclusions(self) -> None:
         negatives = build_negative_vocabulary(
-            available_values={"IN": ["10110001"]},
+            visible_source_values={"IN": ["10110001"]},
             exclude_expressions={"NOT_SHL_1(IN)", "SHR_2(IN)"},
             exclude_labels={"NOT", "ROTL_1"},
         )
@@ -349,6 +357,28 @@ class TestVisibleNegativeVocabulary:
         assert "ROTL_1" not in labels
         assert "NOT_SHL_1(IN)" not in expressions
         assert "SHR_2(IN)" not in expressions
+
+    def test_negative_vocabulary_can_use_materialized_step_sources(self) -> None:
+        negatives = build_negative_vocabulary(
+            visible_source_values={
+                "IN": ["10110001"],
+                "Step_A": ["01100010"],
+            }
+        )
+
+        expressions = {candidate.expression for candidate in negatives}
+        assert "NOT_SHR_2(Step_A)" in expressions
+
+
+class TestVisibleSources:
+    def test_build_visible_source_values_only_tracks_visible_trace_columns(self) -> None:
+        assert build_visible_source_values(
+            in_values=["10110001", "11110000", "?"],
+            previous_steps={"Step_A": ["01100010", "11000000", "?"]},
+        ) == {
+            "IN": ["10110001", "11110000", "?"],
+            "Step_A": ["01100010", "11000000", "?"],
+        }
 
 
 class TestVisibleFeatureExtraction:
@@ -444,6 +474,86 @@ class TestVisibleFeatureExtraction:
         assert features.secondary_full_bits_total == 8
         assert features.secondary_partial_block_area_total == 16
 
+    def test_scheduler_features_can_be_derived_from_relation_evidence(self) -> None:
+        candidate_values = ["00000000", "00000000", "00000000", "?"]
+        out_values = ["00000000", "00000001", "00000011", "?"]
+        previous_steps = {
+            "Step_B": ["00011111", "00011111", "?", "?"],
+            "Step_A": ["11100000", "11100000", "?", "?"],
+        }
+
+        direct = build_visible_candidate_features(
+            candidate_values=candidate_values,
+            out_values=out_values,
+            previous_steps=previous_steps,
+            example_count=3,
+        )
+        evidence_bundle = build_candidate_evidence_bundle(
+            candidate_label="SHL_1",
+            candidate_expression="SHL_1(IN)",
+            candidate_values=candidate_values,
+            in_values=["10110001", "11110000", "10101010", "?"],
+            out_values=out_values,
+            previous_steps=previous_steps,
+            example_count=3,
+        )
+
+        primary_relation = next(
+            relation
+            for relation in evidence_bundle.relation_evidence
+            if relation.target_column == "OUT"
+        )
+        secondary_relations = tuple(
+            relation
+            for relation in evidence_bundle.relation_evidence
+            if relation.target_column != "OUT"
+        )
+
+        assert extract_visible_candidate_features_from_relation_evidence(
+            primary_relation=primary_relation,
+            secondary_relations=secondary_relations,
+        ) == direct
+
+    def test_rank_visible_candidates_can_score_from_prebuilt_evidence(
+        self, monkeypatch
+    ) -> None:
+        candidate = _visible_candidate(
+            label="SHL_1",
+            expression="SHL_1(IN)",
+            values=["00000000", "00000000", "?"],
+            consumed_node_ids=(1,),
+        )
+        evidence_bundle = build_candidate_evidence_bundle(
+            candidate_label=candidate.label,
+            candidate_expression=candidate.expression,
+            candidate_values=candidate.values,
+            in_values=["10110001", "11110000", "?"],
+            out_values=["00000000", "00000000", "?"],
+            previous_steps={},
+            example_count=2,
+        )
+
+        def _fail_direct_recompute(**_: object) -> VisibleCandidateFeatures:
+            raise AssertionError("direct value-diff feature extraction should be bypassed")
+
+        monkeypatch.setattr(
+            candidates_module,
+            "build_visible_candidate_features",
+            _fail_direct_recompute,
+        )
+
+        ranked = rank_visible_candidates(
+            visible_candidates=[candidate],
+            out_values=["00000000", "00000000", "?"],
+            previous_steps={},
+            example_count=2,
+            candidate_evidence_bundles={(candidate.label, candidate.expression): evidence_bundle},
+        )
+
+        assert ranked[0].features == build_visible_candidate_features_from_evidence_bundle(
+            evidence_bundle
+        )
+
 
 class TestVisibleRanking:
     def test_visible_score_bounds_are_computed_from_feature_limits(self) -> None:
@@ -525,7 +635,7 @@ class TestVisibleRanking:
         assert [entry.candidate.label for entry in ranked] == ["NOT_SHL_1", "SHL_1"]
         assert ranked[0].packed_score > ranked[1].packed_score
 
-    def test_build_visible_candidate_ranking_pads_negatives_from_visible_frontier(
+    def test_build_visible_candidate_ranking_pads_negatives_from_visible_sources(
         self,
     ) -> None:
         only_candidate = _visible_candidate(
@@ -537,6 +647,7 @@ class TestVisibleRanking:
 
         ranking = build_visible_candidate_ranking(
             visible_candidates=[only_candidate],
+            visible_source_values={"IN": ["10110001", "11110000", "?"]},
             out_values=["00000000", "00000000", "?"],
             previous_steps={},
             example_count=2,
@@ -548,9 +659,7 @@ class TestVisibleRanking:
         assert all(
             candidate.expression != "SHL_1(IN)" for candidate in ranking.negatives
         )
-        assert any(
-            "SHL_1(IN)" in candidate.expression for candidate in ranking.negatives
-        )
+        assert all(candidate.expression.endswith("(IN)") for candidate in ranking.negatives)
 
     def test_score_vector_matches_phase_two_features(self) -> None:
         features = extract_visible_candidate_features(

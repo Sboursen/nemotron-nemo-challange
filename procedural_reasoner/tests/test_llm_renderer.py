@@ -41,8 +41,8 @@ def test_render_llm_observation_packet() -> None:
         target_expression="ROTL_1(Step_A)",
     )
     assert "#### Step_B" in packet
-    assert "Target step label: `Step_B`" in packet
-    assert "Target step expression: `ROTL_1(Step_A)`" in packet
+    assert "Target step label: `Step_B`" not in packet
+    assert "Target step expression: `ROTL_1(Step_A)`" not in packet
     assert "Current Visible Trace" in packet
     assert "Diff_Step_A_OUT" in packet
     assert "Pattern P1:" in packet
@@ -61,8 +61,9 @@ def test_render_llm_candidate_packet() -> None:
         target_expression="NOT_SHL_7(IN)",
     )
     assert "#### Step_A" in packet
-    assert "Target step label: `Step_A`" in packet
-    assert "Target step expression: `NOT_SHL_7(IN)`" in packet
+    assert "Target step label: `Step_A`" not in packet
+    assert "Target step expression: `NOT_SHL_7(IN)`" not in packet
     assert "#### Candidate Label: `NOT_SHL_7`" in packet
     assert "Expression: `NOT_SHL_7(IN)`" in packet
-    assert "Pattern P1:" in packet
+    assert "Pattern CP1:" in packet
+    assert "Relation CR1" in packet

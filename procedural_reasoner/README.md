@@ -2,6 +2,29 @@
 
 `procedural_reasoner` generates procedural bit-manipulation CoT traces and writes successful results back into problem JSONL rows as `procedural_cot`.
 
+## Status
+
+The active runtime still uses the current prompt and validator contracts under `prompts/` and `generator_v2.py`.
+
+The next contract is documented separately in:
+
+- `plan/evidence_registry_refactor/README.md`
+- `plan/evidence_registry_refactor/phase-03-observation-phase-contract-and-packets.md`
+- `plan/evidence_registry_refactor/phase-04-candidate-phase-contract-and-packets.md`
+- `plan/evidence_registry_refactor/phase-05-observation-informed-eligibility-and-deduction.md`
+
+That refactor plan locks these upcoming behavior changes:
+
+- observation output moves from prose buckets to structured `pattern_claims` and `operation_hypotheses`
+- every observation hypothesis gets a `hypothesis_id`
+- example fields are standardized as `matched_examples` and `excluded_examples`
+- candidate-phase LLM input stays solver-choice-blind and does not receive formula-membership or eligibility metadata
+- candidate-phase output drops `support` and instead requires refs plus concrete examples
+- deduction-phase input uses one `candidates` array and may add legality metadata such as `eligible` and `eligibility_id`
+- deduction must not treat eligibility metadata as evidence
+
+Until the implementation cutover lands, treat the runtime prompt files as the live source of truth and the refactor-plan docs as the source of truth for the next contract.
+
 ## Run
 
 Run the active generator from `references/tonghuikang`.
@@ -48,6 +71,11 @@ Later final calculation-only steps skip LLM reasoning unless the whole formula h
 
 Candidate labels stay bare, such as `NOT_SHL_7`, while `chosen` values use the exact visible expression such as `NOT_SHL_7(IN)`.
 Final CoT headings and tables are deterministic, while the per-step prose under `#### Observations`, `#### Candidates`, and `#### Deduction` comes from validated compaction output.
+
+Current runtime note:
+
+- the live observation, candidate, and deduction JSON shapes are still the pre-refactor ones
+- planned next-shape documentation lives under `plan/evidence_registry_refactor/`
 
 If you only want successful CoT rows downstream, filter `problems_with_cot.jsonl` to rows that contain `procedural_cot`.
 

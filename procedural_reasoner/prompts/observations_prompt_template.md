@@ -4,23 +4,15 @@ Observation phase.
 
 ### Goal
 
-Analyze the merged visible-trace table before any candidate next operation is considered.
-
-### Operator Definition Note
-
-{definition_section}
-
-### Active Target Metadata
-
-Target step label: `{target_step_label}`
-Target step expression: `{target_expr}`
+Analyze the current visible-trace truth table for `{target_step_label}` before any candidate next operation is considered.
 
 ### Current Trace Packet
+The packet is one merged visible-trace table with diff columns already shown beside `IN`, `OUT`, and prior `Step_X` columns.
 
 {truth_table}
 
-The packet is one merged visible-trace table with diff columns already shown beside `IN`, `OUT`, and prior `Step_X` columns.
-Use that table plus the explicit pattern summaries already included in the packet.
+Use the truth table plus the structured solver-produced evidence already included in the packet.
+Synthesize grounded pattern claims and multiple plausible transformation families from that evidence.
 
 ### Candidate-Blind Rule
 
@@ -28,18 +20,16 @@ This phase is strictly candidate-blind.
 
 Analyze only the current visible trace.
 Do not mention candidates.
-Do not infer a preferred candidate.
-Do not decide on what.
+Do not infer a preferred candidate expression.
+Do not decide on the next step.
 
 Focus on:
 - exact row-level evidence;
 - exact and near row diff patterns visible in the merged table;
-- deterministic explicit pattern evidence;
+- deterministic explicit pattern and relation evidence already provided;
 - stable and unstable bit regions;
 - relationships between `IN`, `OUT`, and prior `Step_X` columns;
-- what kind of next operation would be useful.
-
-Use the active hypothesis field name shown in the schema.
+- multiple plausible transformation families that could explain the visible trace.
 
 ### Required Output
 
@@ -49,28 +39,71 @@ The JSON object must have exactly this shape:
 
 {
   "observations": {
-    "pattern_definitions": [
+    "pattern_claims": [
       {
-        "pattern": "",
-        "definition": ""
+        "claim_id": "",
+        "pattern_refs": ["P1", "R1"],
+        "matched_examples": [
+          {
+            "row": 0,
+            "source_value": "",
+            "target_value": "",
+            "observed_bits": ""
+          }
+        ],
+        "excluded_examples": [
+          {
+            "row": 1,
+            "source_value": "",
+            "target_value": "",
+            "observed_bits": ""
+          }
+        ],
+        "claim": ""
       }
     ],
-    "current_trace_patterns": "",
-    "diff_patterns": "",
-    "cross_column_relationships": "",
-    "row_exceptions": "",
-    "current_operation_hypothesis": ""
+    "operation_hypotheses": [
+      {
+        "hypothesis_id": "",
+        "name": "",
+        "family_tags": [""],
+        "parameter_guess": [0],
+        "evidence_refs": ["P1", "R1", "C1"],
+        "supported_rows": [0],
+        "excluded_rows": [1],
+        "matched_examples": [
+          {
+            "row": 0,
+            "input": "",
+            "output": "",
+            "claim": ""
+          }
+        ],
+        "excluded_examples": [
+          {
+            "row": 1,
+            "input": "",
+            "output": "",
+            "claim": ""
+          }
+        ],
+        "transformation_description": ""
+      }
+    ]
   }
 }
 
 ### Field Rules
 
-- `pattern_definitions`: name only patterns you actually use and define each one exactly. Use numbered pattern naming: `pattern_1`
-- `current_trace_patterns`: summarize the strongest visible trace structure with exact row and bit evidence.
-- `diff_patterns`: explain stable matches, stable mismatches, and concentrated error regions from the visible diff columns.
-- `cross_column_relationships`: describe exact slice mappings or preserved regions across `IN`, `OUT`, and prior `Step_X` columns.
-- `row_exceptions`: state the rows that break otherwise plausible patterns.
-- `current_operation_hypothesis`: describe what kind of next operation would be useful without naming a specific candidate unless the trace itself forces it.
+- `pattern_claims`: each claim must synthesize solver evidence, cite exact `pattern_refs`, and include concrete `matched_examples` and/or `excluded_examples`.
+- `pattern_refs`: cite only visible solver-produced observation evidence IDs from the packet, such as `P1` or `R1`.
+- `operation_hypotheses`: provide multiple plausible operation families when the evidence supports them.
+- `hypothesis_id`: use stable IDs like `H1`, `H2`.
+- `family_tags`: machine-usable lowercase tags such as `shift`, `left`, `zero_fill`, `invert`, `rotate`, `xor`.
+- `parameter_guess`: always return a JSON list, even when there is only one likely parameter.
+- `evidence_refs`: cite only visible observation evidence IDs plus earlier claim IDs from `pattern_claims`.
+- `supported_rows` and `excluded_rows`: list exact row indices grounded by the visible trace.
+- every claim and hypothesis must include concrete row-level examples; do not return prose-only claims.
 
 ### Final Constraint
 

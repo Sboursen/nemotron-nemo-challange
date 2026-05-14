@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from .candidates import VisibleCandidate, analyze_diff_column
-from .candidates import format_exact_near_row_summaries
-from .evidence import TraceSnapshot, build_trace_snapshot
-from .pattern_engine import extract_patterns, render_pattern_summaries, select_patterns
+from .candidates import VisibleCandidate, format_exact_near_row_summaries
+from .evidence import (
+    CandidateEvidenceBundle,
+    ObservationEvidenceBundle,
+    TraceSnapshot,
+    build_candidate_evidence_bundle,
+    build_observation_evidence_bundle,
+    build_trace_snapshot,
+    render_pattern_definition_summaries,
+)
 from .prompts import get_operator_definitions_by_keys
 from .step_state import CandidateRecord, ObservationRecord, build_candidate_record
 from .step_state import build_step_identity
@@ -41,14 +47,6 @@ def _collect_observation_columns(
     return columns
 
 
-def _snapshot_columns(snapshot: TraceSnapshot) -> dict[str, list[str]]:
-    columns = {column.key: list(column.values) for column in snapshot.visible_columns}
-    columns.update(
-        {column.key: list(column.values) for column in snapshot.diff_columns}
-    )
-    return columns
-
-
 def _render_snapshot_table(snapshot: TraceSnapshot) -> str:
     columns = [*snapshot.visible_columns, *snapshot.diff_columns]
     headers = [column.display_name for column in columns]
@@ -60,10 +58,10 @@ def _render_snapshot_table(snapshot: TraceSnapshot) -> str:
     return _render_table(headers, example_rows, target_row)
 
 
-def _render_diff_pattern_lines(snapshot: TraceSnapshot) -> list[str]:
+def _render_diff_pattern_lines(bundle: ObservationEvidenceBundle) -> list[str]:
     return [
-        f"- {column.key}: {format_exact_near_row_summaries(column.analysis)}"
-        for column in snapshot.diff_columns
+        f"- {relation.relation_key}: {format_exact_near_row_summaries(relation.analysis)}"
+        for relation in bundle.relation_evidence
     ]
 
 
@@ -71,29 +69,30 @@ def _render_packet_heading(step_token: str) -> str:
     return f"#### {step_token}"
 
 
-def _render_target_metadata(step_token: str, target_expression: str) -> str:
-    return "\n".join(
-        [
-            "#### Active Target Metadata",
-            f"Target step label: `{step_token}`",
-            f"Target step expression: `{target_expression}`",
-        ]
-    )
+def _render_candidate_relation_lines(bundle: CandidateEvidenceBundle) -> list[str]:
+    lines: list[str] = []
+    for relation in bundle.relation_evidence:
+        lines.append(
+            f"- Relation {relation.relation_id} ({relation.relation_key}): "
+            f"{format_exact_near_row_summaries(relation.analysis)}"
+        )
+    return lines
 
 
 def render_observation_packet_from_record(record: ObservationRecord) -> str:
+    bundle = record.evidence_bundle
+    snapshot = bundle.trace_snapshot
     sections = [
         _render_packet_heading(record.step.token),
-        _render_target_metadata(record.step.token, record.target_expression),
         "#### Current Visible Trace",
     ]
-    sections.append(_render_snapshot_table(record.trace_snapshot))
-    if record.trace_snapshot.diff_columns:
+    sections.append(_render_snapshot_table(snapshot))
+    if bundle.relation_evidence:
         sections.append("#### Current-State Diff Patterns")
-        sections.extend(_render_diff_pattern_lines(record.trace_snapshot))
+        sections.extend(_render_diff_pattern_lines(bundle))
     sections.append("#### Explicit Pattern Summaries")
     sections.extend(
-        record.pattern_summaries
+        render_pattern_definition_summaries(bundle.pattern_definitions)
         or ["No strong explicit pattern summaries were detected."]
     )
     return "\n\n".join(sections)
@@ -117,15 +116,10 @@ def render_observation_packet(
         previous_steps=previous_steps,
         example_count=example_count,
     )
-    patterns = select_patterns(
-        extract_patterns(_snapshot_columns(snapshot), example_count=example_count),
-        target_column="OUT",
-    )
     record = ObservationRecord(
         step=build_step_identity(step_number),
         target_expression=target_expression,
-        trace_snapshot=snapshot,
-        pattern_summaries=tuple(render_pattern_summaries(patterns)),
+        evidence_bundle=build_observation_evidence_bundle(snapshot),
     )
     return render_observation_packet_from_record(record)
 
@@ -140,10 +134,8 @@ def render_candidate_packet_from_records(
     previous_steps: dict[str, list[str]],
     example_count: int,
 ) -> str:
-    sections = [
-        _render_packet_heading(step_token),
-        _render_target_metadata(step_token, target_expression),
-    ]
+    del target_expression, out_values, previous_steps
+    sections = [_render_packet_heading(step_token)]
     for candidate in shown_candidates:
         sections.append(f"#### Candidate Label: `{candidate.label}`")
         sections.append(f"Expression: `{candidate.expression}`")
@@ -158,33 +150,18 @@ def render_candidate_packet_from_records(
         target_row = [in_values[example_count], candidate.values[example_count]]
         sections.append(_render_table(headers, rows, target_row))
 
-        columns = {
-            "IN": in_values,
-            "OUT": out_values,
-            candidate.expression: list(candidate.values),
-            **previous_steps,
-        }
-        all_patterns = extract_patterns(columns, example_count=example_count)
-        patterns = select_patterns(
-            all_patterns,
-            required_columns={candidate.expression},
-            target_column="OUT",
-        )
-        if not patterns:
-            patterns = select_patterns(
-                all_patterns,
-                required_columns={candidate.expression},
+        evidence_bundle = candidate.evidence_bundle
+        if isinstance(evidence_bundle, CandidateEvidenceBundle):
+            observation_refs = ", ".join(evidence_bundle.observation_refs) or "none"
+            sections.append(f"Observation refs: {observation_refs}")
+            sections.append("Candidate-local pattern definitions:")
+            sections.extend(
+                render_pattern_definition_summaries(
+                    evidence_bundle.pattern_definitions, limit=4
+                )
             )
-        sections.extend(render_pattern_summaries(patterns, limit=4))
-
-        diff_out = [
-            xor_bits(candidate.values[row_index], out_values[row_index])
-            for row_index in range(example_count)
-        ]
-        analysis = analyze_diff_column(diff_out)
-        sections.append(
-            f"Current-state delta patterns: {format_exact_near_row_summaries(analysis)}"
-        )
+            sections.append("Candidate-local relation evidence:")
+            sections.extend(_render_candidate_relation_lines(evidence_bundle))
     return "\n\n".join(sections)
 
 
@@ -206,7 +183,19 @@ def render_candidate_packet(
             or (shown_candidates[0].expression if shown_candidates else "OUT")
         ),
         shown_candidates=[
-            build_candidate_record(candidate) for candidate in shown_candidates
+            build_candidate_record(
+                candidate,
+                evidence_bundle=build_candidate_evidence_bundle(
+                    candidate_label=candidate.label,
+                    candidate_expression=candidate.expression,
+                    candidate_values=candidate.values,
+                    in_values=in_values,
+                    out_values=out_values,
+                    previous_steps=previous_steps,
+                    example_count=example_count,
+                ),
+            )
+            for candidate in shown_candidates
         ],
         in_values=in_values,
         out_values=out_values,

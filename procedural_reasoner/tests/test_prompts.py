@@ -36,7 +36,10 @@ def test_system_prompt_describes_multi_turn_flow() -> None:
     assert "Turn 3: Deduction phase." in REASONER_SYSTEM_PROMPT
     assert "separate user-only compaction pass" in REASONER_SYSTEM_PROMPT
     assert "without the shared system prompt" in REASONER_SYSTEM_PROMPT
-    assert "Later final calculation-only steps are computed by the procedural solver" in REASONER_SYSTEM_PROMPT
+    assert (
+        "Later final calculation-only steps are computed by the procedural solver"
+        in REASONER_SYSTEM_PROMPT
+    )
 
 
 def test_prompt_templates_are_loaded() -> None:
@@ -50,14 +53,20 @@ def test_prompt_templates_are_loaded() -> None:
 def test_build_observations_prompt_is_candidate_blind() -> None:
     prompt = build_observations_prompt("trace packet", "Step_A", "SHL_1(IN)")
     assert "trace packet" in prompt
-    assert "Target step label: `Step_A`" in prompt
-    assert "Target step expression: `SHL_1(IN)`" in prompt
+    assert "`Step_A`" in prompt
     assert "strictly candidate-blind" in prompt
     assert "Do not mention candidates." in prompt
     assert "merged visible-trace table" in prompt
-    assert '"current_operation_hypothesis": ""' in prompt
-    assert "next_operation_hypothesis" not in prompt
-    assert '"pattern": ""' in prompt
+    assert "Operator Definition Note" not in prompt
+    assert "Active Target Metadata" not in prompt
+    assert "Target step expression" not in prompt
+    assert '"pattern_claims"' in prompt
+    assert '"operation_hypotheses"' in prompt
+    assert '"hypothesis_id": ""' in prompt
+    assert '"family_tags": [""]' in prompt
+    assert '"evidence_refs": ["P1", "R1", "C1"]' in prompt
+    assert '"current_operation_hypothesis"' not in prompt
+    assert '"pattern_definitions"' not in prompt
 
 
 def test_build_candidates_prompt_uses_observations_and_has_no_contrast() -> None:
@@ -66,13 +75,19 @@ def test_build_candidates_prompt_uses_observations_and_has_no_contrast() -> None
     )
     assert '{"observations":{}}' in prompt
     assert "candidate packet" in prompt
-    assert "Target step label: `Step_A`" in prompt
-    assert "Target step expression: `SHL_1(IN)`" in prompt
+    assert "Target step label: `Step_A`" not in prompt
+    assert "Target step expression: `SHL_1(IN)`" not in prompt
     assert '"expression": ""' in prompt
+    assert '"observation_refs": ["P1", "C1", "H1"]' in prompt
+    assert '"candidate_refs": ["CP1", "CR1"]' in prompt
+    assert '"why_it_matches": ""' in prompt
+    assert '"limitations": ""' in prompt
     assert '"contrast"' not in prompt
     assert "exact shown `(label, expression)` pairs" in prompt
+    assert "solver-choice-blind and legality-blind" in prompt
     assert "per-candidate definition block" in prompt
     assert "Preferred candidate label" not in prompt
+    assert '"support"' not in prompt
 
 
 def test_build_deduction_prompt_is_only_comparison_phase() -> None:

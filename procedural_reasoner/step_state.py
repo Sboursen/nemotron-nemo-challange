@@ -104,22 +104,26 @@ class CandidateRecord:
     is_on_formula: bool
     consumed_node_ids: tuple[int, ...]
     source_node_ids: tuple[int, ...]
+    evidence_bundle: object | None = None
 
 
 @dataclass(frozen=True)
 class ObservationRecord:
     step: StepIdentity
     target_expression: str
-    trace_snapshot: object
-    pattern_summaries: tuple[str, ...]
+    evidence_bundle: object
 
 
 @dataclass(frozen=True)
 class CandidateEvaluationRecord:
     label: str
     expression: str
-    support: str
     fit: str
+    observation_refs: tuple[str, ...]
+    candidate_refs: tuple[str, ...]
+    matched_examples: tuple[dict[str, object], ...]
+    excluded_examples: tuple[dict[str, object], ...]
+    limitations: str
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,11 @@ def build_step_identity(step_number: int) -> StepIdentity:
     )
 
 
-def build_candidate_record(candidate: VisibleCandidate) -> CandidateRecord:
+def build_candidate_record(
+    candidate: VisibleCandidate,
+    *,
+    evidence_bundle: object | None = None,
+) -> CandidateRecord:
     source_expressions = _extract_source_expressions(candidate.expression)
     base_operator, definition_key, amount, is_negated, definition_keys = (
         _build_definition_identity(candidate.operator, candidate.amount)
@@ -174,6 +182,7 @@ def build_candidate_record(candidate: VisibleCandidate) -> CandidateRecord:
         is_on_formula=candidate.is_on_formula,
         consumed_node_ids=candidate.consumed_node_ids,
         source_node_ids=candidate.source_node_ids,
+        evidence_bundle=evidence_bundle,
     )
 
 
@@ -208,7 +217,10 @@ def parse_compaction_record(
         raise ValueError(
             "Compacted response chosen candidate must match the preferred expression"
         )
-    if candidate_expressions is not None and chosen_expression not in candidate_expressions:
+    if (
+        candidate_expressions is not None
+        and chosen_expression not in candidate_expressions
+    ):
         raise ValueError(
             "Compacted response chosen candidate must match one of the shown candidate expressions"
         )

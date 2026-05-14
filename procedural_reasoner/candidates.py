@@ -133,6 +133,17 @@ class CandidateSet:
     negatives: list[Candidate]
 
 
+def build_visible_source_values(
+    *,
+    in_values: list[str],
+    previous_steps: dict[str, list[str]],
+) -> dict[str, list[str]]:
+    """Return the currently visible trace sources used for candidate synthesis."""
+    visible_source_values = {"IN": in_values}
+    visible_source_values.update(previous_steps)
+    return visible_source_values
+
+
 def _bit_label(bit_index: int) -> str:
     return f"b{7 - bit_index}"
 
@@ -304,6 +315,54 @@ def extract_visible_candidate_features(
     )
 
 
+def extract_visible_candidate_features_from_relation_evidence(
+    *,
+    primary_relation: object,
+    secondary_relations: tuple[object, ...],
+) -> VisibleCandidateFeatures:
+    primary = primary_relation.analysis
+    secondary = tuple(
+        (relation.target_column, relation.analysis)
+        for relation in sorted(secondary_relations, key=lambda relation: relation.target_column)
+    )
+    return VisibleCandidateFeatures(
+        primary=primary,
+        secondary=secondary,
+        primary_full_bits=len(primary.full_bit_labels),
+        largest_primary_partial_block_area=primary.largest_partial_block_area,
+        largest_primary_partial_block_rows=primary.largest_partial_block_rows,
+        largest_primary_partial_block_bits=primary.largest_partial_block_bits,
+        sum_primary_partial_block_areas=primary.sum_partial_block_areas,
+        secondary_full_bits_total=sum(
+            len(analysis.full_bit_labels) for _, analysis in secondary
+        ),
+        secondary_partial_block_area_total=sum(
+            analysis.sum_partial_block_areas for _, analysis in secondary
+        ),
+        primary_exact_rows=primary.exact_rows,
+        primary_near_rows_1=primary.near_rows_1,
+        primary_near_rows_2=primary.near_rows_2,
+    )
+
+
+def build_visible_candidate_features_from_evidence_bundle(
+    evidence_bundle: object,
+) -> VisibleCandidateFeatures:
+    primary_relation = None
+    secondary_relations: list[object] = []
+    for relation in evidence_bundle.relation_evidence:
+        if relation.target_column == "OUT":
+            primary_relation = relation
+            continue
+        secondary_relations.append(relation)
+    if primary_relation is None:
+        raise ValueError("candidate evidence bundle must include an OUT relation")
+    return extract_visible_candidate_features_from_relation_evidence(
+        primary_relation=primary_relation,
+        secondary_relations=tuple(secondary_relations),
+    )
+
+
 def build_visible_candidate_features(
     *,
     candidate_values: list[str],
@@ -443,6 +502,7 @@ def rank_visible_candidates(
     out_values: list[str],
     previous_steps: dict[str, list[str]],
     example_count: int,
+    candidate_evidence_bundles: dict[tuple[str, str], object] | None = None,
     min_rows: int = 2,
     min_bits: int = 3,
 ) -> list[RankedVisibleCandidate]:
@@ -455,13 +515,22 @@ def rank_visible_candidates(
     )
     ranked: list[RankedVisibleCandidate] = []
     for visible_candidate in visible_candidates:
-        features = build_visible_candidate_features(
-            candidate_values=visible_candidate.values,
-            out_values=out_values,
-            previous_steps=previous_steps,
-            example_count=example_count,
-            min_rows=min_rows,
-            min_bits=min_bits,
+        evidence_bundle = None
+        if candidate_evidence_bundles is not None:
+            evidence_bundle = candidate_evidence_bundles.get(
+                (visible_candidate.label, visible_candidate.expression)
+            )
+        features = (
+            build_visible_candidate_features_from_evidence_bundle(evidence_bundle)
+            if evidence_bundle is not None
+            else build_visible_candidate_features(
+                candidate_values=visible_candidate.values,
+                out_values=out_values,
+                previous_steps=previous_steps,
+                example_count=example_count,
+                min_rows=min_rows,
+                min_bits=min_bits,
+            )
         )
         score_vector = build_visible_score_vector(features)
         ranked.append(
@@ -486,19 +555,22 @@ def rank_visible_candidates(
 def build_visible_candidate_ranking(
     *,
     visible_candidates: list[VisibleCandidate],
+    visible_source_values: dict[str, list[str]],
     out_values: list[str],
     previous_steps: dict[str, list[str]],
     example_count: int,
+    candidate_evidence_bundles: dict[tuple[str, str], object] | None = None,
     min_rows: int = 2,
     min_bits: int = 3,
     minimum_candidate_count: int = 3,
 ) -> VisibleCandidateRanking:
-    """Rank visible candidates and pad with visible-frontier negatives if needed."""
+    """Rank visible candidates and pad with visible-source negatives if needed."""
     ranked = rank_visible_candidates(
         visible_candidates=visible_candidates,
         out_values=out_values,
         previous_steps=previous_steps,
         example_count=example_count,
+        candidate_evidence_bundles=candidate_evidence_bundles,
         min_rows=min_rows,
         min_bits=min_bits,
     )
@@ -512,10 +584,7 @@ def build_visible_candidate_ranking(
     if negatives_needed:
         excluded_expressions = {entry.candidate.expression for entry in ranked}
         negative_vocab = build_negative_vocabulary(
-            available_values={
-                candidate.expression: candidate.values
-                for candidate in visible_candidates
-            },
+            visible_source_values=visible_source_values,
             exclude_expressions=excluded_expressions,
         )
         negatives = tuple(negative_vocab[:negatives_needed])
@@ -740,7 +809,7 @@ def build_visible_frontier(
 
 def build_negative_vocabulary(
     *,
-    available_values: dict[str, list[str]],
+    visible_source_values: dict[str, list[str]],
     exclude_expressions: set[str] | None = None,
     exclude_labels: set[str] | None = None,
 ) -> list[VisibleCandidate]:
@@ -753,8 +822,8 @@ def build_negative_vocabulary(
     excluded_labels = set(exclude_labels or ())
     negatives: list[VisibleCandidate] = []
 
-    for source_expression in sorted(available_values):
-        source_values = available_values[source_expression]
+    for source_expression in sorted(visible_source_values):
+        source_values = visible_source_values[source_expression]
         for op, amount in _SINGLE_OP_VOCAB:
             label = _make_label(op, amount)
             expression = f"{label}({source_expression})"

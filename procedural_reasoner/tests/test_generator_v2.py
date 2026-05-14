@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import procedural_reasoner.generator_v2 as generator_module
+from procedural_reasoner.candidates import VisibleCandidate
 from procedural_reasoner.generator_v2 import (
     GenerationResult,
     GeneratorConfig,
@@ -17,8 +18,51 @@ from procedural_reasoner.generator_v2 import (
 from procedural_reasoner.investigation_loader import InvestigationRow
 from procedural_reasoner.llm_client import LLMConfig, LLMResponse
 
-VALID_OBSERVATION = '{"observations":{"pattern_definitions":[{"pattern":"left-by-2 slice","definition":"IN b5..b1 maps to OUT b7..b3"}],"current_trace_patterns":"obs","diff_patterns":"diff","cross_column_relationships":"cross","row_exceptions":"none","current_operation_hypothesis":"hyp"}}'
-STEP_1_VALID_CANDIDATES = '{"candidates":[{"label":"NOT_SHL_7","expression":"NOT_SHL_7(IN)","support":"strong","fit":"fit"},{"label":"SHL_1","expression":"SHL_1(IN)","support":"weak","fit":"fit"}]}'
+VALID_OBSERVATION = '{"observations":{"pattern_claims":[{"claim_id":"C1","pattern_refs":["P1"],"matched_examples":[{"row":0,"source_value":"01010001","target_value":"11011101","observed_bits":"01 -> 11"}],"excluded_examples":[{"row":1,"source_value":"00001001","target_value":"01101101","observed_bits":"00 -> 01"}],"claim":"Upper bits are remapped into altered output positions."}],"operation_hypotheses":[{"hypothesis_id":"H1","name":"shift-like movement with inversion","family_tags":["shift","left","invert"],"parameter_guess":[1],"evidence_refs":["P1","C1"],"supported_rows":[0],"excluded_rows":[1],"matched_examples":[{"row":0,"input":"01010001","output":"11011101","claim":"The top region looks moved and flipped."}],"excluded_examples":[{"row":1,"input":"00001001","output":"01101101","claim":"This row breaks a plain logical shift explanation."}],"transformation_description":"A shift-family move explains part of the trace but inversion or mixing is also visible."}]}}'
+
+
+def _candidate_payload(candidates: list[dict[str, object]]) -> str:
+    return json.dumps({"candidates": candidates})
+
+
+STEP_1_VALID_CANDIDATES = _candidate_payload(
+    [
+        {
+            "label": "NOT_SHL_7",
+            "expression": "NOT_SHL_7(IN)",
+            "fit": "fit",
+            "observation_refs": [],
+            "candidate_refs": ["CR1"],
+            "matched_examples": [
+                {
+                    "row": 0,
+                    "candidate_value": "10101110",
+                    "target_value": "11011101",
+                    "why_it_matches": "fit",
+                }
+            ],
+            "excluded_examples": [],
+            "limitations": "fit",
+        },
+        {
+            "label": "SHL_1",
+            "expression": "SHL_1(IN)",
+            "fit": "fit",
+            "observation_refs": [],
+            "candidate_refs": ["CR1"],
+            "matched_examples": [],
+            "excluded_examples": [
+                {
+                    "row": 1,
+                    "candidate_value": "00010010",
+                    "target_value": "01101101",
+                    "why_it_fails": "fit",
+                }
+            ],
+            "limitations": "fit",
+        },
+    ]
+)
 STEP_1_VALID_DEDUCTION = '{"deduction":"best next step","chosen":"NOT_SHL_7(IN)"}'
 STEP_1_VALID_COMPACTED = """#### Observations
 Observation summary.
@@ -33,15 +77,69 @@ best next step
 #### Chosen Candidate
 `NOT_SHL_7(IN)`
 """
-STEP_2_VALID_CANDIDATES = '{"candidates":[{"label":"SHL_1","expression":"SHL_1(IN)","support":"strong","fit":"fit"},{"label":"ROTL_1","expression":"ROTL_1(SHL_1(IN))","support":"medium","fit":"fit"},{"label":"NOT_SHL_1","expression":"NOT_SHL_1(SHL_1(IN))","support":"weak","fit":"fit"}]}'
+STEP_2_VALID_CANDIDATES = _candidate_payload(
+    [
+        {
+            "label": "SHL_1",
+            "expression": "SHL_1(IN)",
+            "fit": "fit",
+            "observation_refs": [],
+            "candidate_refs": ["CR1"],
+            "matched_examples": [
+                {
+                    "row": 0,
+                    "candidate_value": "10100010",
+                    "target_value": "11011101",
+                    "why_it_matches": "fit",
+                }
+            ],
+            "excluded_examples": [],
+            "limitations": "fit",
+        },
+        {
+            "label": "ROTL_1",
+            "expression": "ROTL_1(IN)",
+            "fit": "fit",
+            "observation_refs": [],
+            "candidate_refs": ["CR1"],
+            "matched_examples": [],
+            "excluded_examples": [
+                {
+                    "row": 1,
+                    "candidate_value": "00010010",
+                    "target_value": "01101101",
+                    "why_it_fails": "fit",
+                }
+            ],
+            "limitations": "fit",
+        },
+        {
+            "label": "NOT_SHL_1",
+            "expression": "NOT_SHL_1(IN)",
+            "fit": "fit",
+            "observation_refs": [],
+            "candidate_refs": ["CR1"],
+            "matched_examples": [],
+            "excluded_examples": [
+                {
+                    "row": 1,
+                    "candidate_value": "11101101",
+                    "target_value": "01101101",
+                    "why_it_fails": "fit",
+                }
+            ],
+            "limitations": "fit",
+        },
+    ]
+)
 STEP_2_VALID_DEDUCTION = '{"deduction":"best next step","chosen":"SHL_1(IN)"}'
 STEP_2_VALID_COMPACTED = """#### Observations
 Observation summary.
 
 #### Candidates
 - `SHL_1` -> `SHL_1(IN)` (`strong`): fit
-- `ROTL_1` -> `ROTL_1(SHL_1(IN))` (`medium`): fit
-- `NOT_SHL_1` -> `NOT_SHL_1(SHL_1(IN))` (`weak`): fit
+- `ROTL_1` -> `ROTL_1(IN)` (`medium`): fit
+- `NOT_SHL_1` -> `NOT_SHL_1(IN)` (`weak`): fit
 
 #### Deduction
 best next step
@@ -91,7 +189,54 @@ def _mock_client() -> MagicMock:
     return mock_client
 
 
+def _visible_candidate(
+    *,
+    label: str,
+    expression: str,
+    operator: str,
+    amount: int | None,
+    is_on_formula: bool,
+) -> VisibleCandidate:
+    return VisibleCandidate(
+        label=label,
+        expression=expression,
+        values=["00000000", "00000000", "?"],
+        operator=operator,
+        amount=amount,
+        is_on_formula=is_on_formula,
+        consumed_node_ids=(1,),
+        source_node_ids=(1,),
+        raw_expression=expression,
+    )
+
+
 class TestGenerateCotV2:
+    def test_competitor_set_uses_visible_sources_not_unresolved_frontier(self) -> None:
+        shown = generator_module._build_competitor_set(
+            preferred=_visible_candidate(
+                label="SHR_2",
+                expression="SHR_2(IN)",
+                operator="SHR",
+                amount=2,
+                is_on_formula=True,
+            ),
+            positive_candidates=[
+                _visible_candidate(
+                    label="ROTL_4",
+                    expression="ROTL_4(IN)",
+                    operator="ROTL",
+                    amount=4,
+                    is_on_formula=True,
+                )
+            ],
+            visible_source_values={"IN": ["10110001", "11110000", "?"]},
+        )
+
+        expressions = {candidate.expression for candidate in shown}
+        assert "ROTL_4(IN)" in expressions
+        assert "NOT_SHR_2(IN)" in expressions
+        assert "NOT_SHR_2(ROTL_4(IN))" not in expressions
+
     def test_success_path_uses_four_llm_calls_per_narrated_step(self) -> None:
         mock_client = _mock_client()
         config = GeneratorConfig(llm_config=LLMConfig(model="test-model"))
@@ -155,7 +300,27 @@ class TestGenerateCotV2:
         mock_client.chat.side_effect = [
             LLMResponse(content=VALID_OBSERVATION, raw={}),
             LLMResponse(
-                content='{"candidates":[{"label":"WRONG_LABEL","expression":"WRONG_EXPR(IN)","support":"strong","fit":"fit"}]}',
+                content=_candidate_payload(
+                    [
+                        {
+                            "label": "WRONG_LABEL",
+                            "expression": "WRONG_EXPR(IN)",
+                            "fit": "fit",
+                            "observation_refs": [],
+                            "candidate_refs": ["CR1"],
+                            "matched_examples": [
+                                {
+                                    "row": 0,
+                                    "candidate_value": "0",
+                                    "target_value": "0",
+                                    "why_it_matches": "fit",
+                                }
+                            ],
+                            "excluded_examples": [],
+                            "limitations": "fit",
+                        }
+                    ]
+                ),
                 raw={},
             ),
         ]
@@ -196,14 +361,19 @@ class TestGenerateCotV2:
         deduction_prompt = mock_client.chat.call_args_list[2].kwargs["user_prompt"]
         compacting_kwargs = mock_client.chat.call_args_list[3].kwargs
         assert "strictly candidate-blind" in observation_prompt
-        assert "No operator definition is available in this phase" in observation_prompt
-        assert "Target step label: `Step_A`" in observation_prompt
-        assert "Target step expression: `NOT_SHL_7(IN)`" in observation_prompt
-        assert '"current_operation_hypothesis"' in observation_prompt
+        assert "Operator Definition Note" not in observation_prompt
+        assert "Active Target Metadata" not in observation_prompt
+        assert "Target step expression: `NOT_SHL_7(IN)`" not in observation_prompt
+        assert '"pattern_claims"' in observation_prompt
+        assert '"operation_hypotheses"' in observation_prompt
+        assert '"current_operation_hypothesis"' not in observation_prompt
         assert '"contrast"' not in candidate_prompt
-        assert "Target step label: `Step_A`" in candidate_prompt
-        assert "Target step expression: `NOT_SHL_7(IN)`" in candidate_prompt
+        assert "Target step label: `Step_A`" not in candidate_prompt
+        assert "Target step expression: `NOT_SHL_7(IN)`" not in candidate_prompt
         assert '"expression"' in candidate_prompt
+        assert '"observation_refs"' in candidate_prompt
+        assert '"candidate_refs"' in candidate_prompt
+        assert '"support"' not in candidate_prompt
         assert "Preferred candidate label" not in candidate_prompt
         assert "Step A: NOT_SHL_7(IN)" not in candidate_prompt
         assert (
@@ -237,9 +407,38 @@ class TestGenerateCotV2:
         first_step = result.steps[0]
         assert first_step.step_identity.token == "Step_A"
         assert (
-            first_step.observation_record.trace_snapshot.visible_columns[0].key == "IN"
+            first_step.observation_record.evidence_bundle.trace_snapshot.visible_columns[
+                0
+            ].key
+            == "IN"
+        )
+        assert (
+            first_step.observation_record.evidence_bundle.pattern_definitions[
+                0
+            ].pattern_id
+            == "P1"
+        )
+        assert first_step.observation_response == json.loads(VALID_OBSERVATION)
+        assert (
+            first_step.observation_response["observations"]["operation_hypotheses"][0][
+                "hypothesis_id"
+            ]
+            == "H1"
+        )
+        assert first_step.ranked_candidates[0].expression == "NOT_SHL_7(IN)"
+        assert all(
+            candidate.evidence_bundle is not None
+            for candidate in first_step.ranked_candidates
         )
         assert first_step.shown_candidates[0].definition_keys == ("NOT_SHL_7",)
+        assert first_step.shown_candidates[0].evidence_bundle is not None
+        assert (
+            first_step.shown_candidates[0]
+            .evidence_bundle.relation_evidence[0]
+            .relation_id
+            == "CR1"
+        )
+        assert first_step.shown_candidates[0].evidence_bundle.observation_refs
         assert first_step.deduction_record is not None
         assert first_step.deduction_record.chosen_expression == "NOT_SHL_7(IN)"
 
@@ -268,10 +467,12 @@ class TestGenerateCotV2:
         assert result.success
         candidate_prompt = mock_client.chat.call_args_list[1].kwargs["user_prompt"]
         assert "#### Step_A" in candidate_prompt
-        assert "Target step label: `Step_A`" in candidate_prompt
-        assert "Target step expression: `NOT_SHL_7(IN)`" in candidate_prompt
+        assert "Target step label: `Step_A`" not in candidate_prompt
+        assert "Target step expression: `NOT_SHL_7(IN)`" not in candidate_prompt
         assert "#### Candidate Label: `NOT_SHL_7`" in candidate_prompt
         assert "Expression: `NOT_SHL_7(IN)`" in candidate_prompt
+        assert "Observation refs:" in candidate_prompt
+        assert "Candidate-local relation evidence:" in candidate_prompt
         assert "Basis:" not in candidate_prompt
 
     def test_compaction_chosen_mismatch_returns_validation_failure(self) -> None:
@@ -306,7 +507,24 @@ class TestGenerateCotV2:
         assert result_payload["success"] is True
 
         first_step_dir = problem_dir / "step_01_Step_A"
-        assert json.loads((first_step_dir / "semantic_state.json").read_text())["step_label"] == "Step_A"
+        semantic_payload = json.loads(
+            (first_step_dir / "semantic_state.json").read_text()
+        )
+        assert semantic_payload["step_label"] == "Step_A"
+        assert (
+            semantic_payload["observation_response"]["observations"]["pattern_claims"][
+                0
+            ]["claim_id"]
+            == "C1"
+        )
+        assert (
+            semantic_payload["observation_response"]["observations"][
+                "operation_hypotheses"
+            ][0]["hypothesis_id"]
+            == "H1"
+        )
+        assert semantic_payload["ranked_candidates"][0]["expression"] == "NOT_SHL_7(IN)"
+        assert semantic_payload["ranked_candidates"][0]["evidence_bundle"] is not None
         assert (first_step_dir / "observation_prompt.md").exists()
         assert (first_step_dir / "observation_response.txt").exists()
         assert (first_step_dir / "candidate_prompt.md").exists()
@@ -328,9 +546,26 @@ class TestGenerateCotV2:
     def test_failed_generation_preserves_partial_step_artifacts_and_error_log(
         self, tmp_path: Path
     ) -> None:
-        bad_candidate_response = (
-            '{"candidates":[{"label":"WRONG_LABEL","expression":"WRONG_EXPR(IN)",' 
-            '"support":"strong","fit":"fit"}]}'
+        bad_candidate_response = _candidate_payload(
+            [
+                {
+                    "label": "WRONG_LABEL",
+                    "expression": "WRONG_EXPR(IN)",
+                    "fit": "fit",
+                    "observation_refs": [],
+                    "candidate_refs": ["CR1"],
+                    "matched_examples": [
+                        {
+                            "row": 0,
+                            "candidate_value": "0",
+                            "target_value": "0",
+                            "why_it_matches": "fit",
+                        }
+                    ],
+                    "excluded_examples": [],
+                    "limitations": "fit",
+                }
+            ]
         )
         mock_client = MagicMock()
         mock_client.chat.side_effect = [
@@ -361,7 +596,9 @@ class TestGenerateCotV2:
         assert (step_dir / "observation_prompt.md").exists()
         assert (step_dir / "observation_response.txt").exists()
         assert (step_dir / "candidate_prompt.md").exists()
-        assert (step_dir / "candidate_response.txt").read_text(encoding="utf-8") == bad_candidate_response
+        assert (step_dir / "candidate_response.txt").read_text(
+            encoding="utf-8"
+        ) == bad_candidate_response
         assert not (step_dir / "deduction_prompt.md").exists()
         assert not (problem_dir / "cot.md").exists()
 
@@ -388,7 +625,9 @@ class TestGenerateCotV2:
         problem_dir = write_problem_artifacts(tmp_path, SAMPLE_ROW, result)
         step_dir = problem_dir / "step_01_Step_A"
         assert (step_dir / "observation_prompt.md").exists()
-        assert (step_dir / "observation_response.txt").read_text(encoding="utf-8") == bad_observation_response
+        assert (step_dir / "observation_response.txt").read_text(
+            encoding="utf-8"
+        ) == bad_observation_response
         assert not (step_dir / "candidate_prompt.md").exists()
         assert not (step_dir / "candidate_response.txt").exists()
         assert not (step_dir / "deduction_prompt.md").exists()
@@ -424,7 +663,9 @@ class TestGenerateCotV2:
         assert (step_dir / "candidate_prompt.md").exists()
         assert (step_dir / "candidate_response.txt").exists()
         assert (step_dir / "deduction_prompt.md").exists()
-        assert (step_dir / "deduction_response.txt").read_text(encoding="utf-8") == bad_deduction_response
+        assert (step_dir / "deduction_response.txt").read_text(
+            encoding="utf-8"
+        ) == bad_deduction_response
         assert not (step_dir / "compaction_prompt.md").exists()
         assert not (step_dir / "compaction_response.md").exists()
         assert not (step_dir / "compaction_record.json").exists()
@@ -458,7 +699,9 @@ class TestGenerateCotV2:
         assert (step_dir / "candidate_prompt.md").exists()
         assert (step_dir / "deduction_prompt.md").exists()
         assert (step_dir / "compaction_prompt.md").exists()
-        assert (step_dir / "compaction_response.md").read_text(encoding="utf-8") == STEP_1_BAD_COMPACTED
+        assert (step_dir / "compaction_response.md").read_text(
+            encoding="utf-8"
+        ) == STEP_1_BAD_COMPACTED
         assert not (step_dir / "compaction_record.json").exists()
         assert not (problem_dir / "cot.md").exists()
 
@@ -595,7 +838,9 @@ class TestGenerateCotV2:
                 "error": "boom",
             },
         ]
-        assert (out_dir / "success-1" / "cot.md").read_text(encoding="utf-8") == "success cot"
+        assert (out_dir / "success-1" / "cot.md").read_text(
+            encoding="utf-8"
+        ) == "success cot"
         assert json.loads((out_dir / "failure-1" / "error.json").read_text()) == {
             "problem_id": "failure-1",
             "error": "boom",
