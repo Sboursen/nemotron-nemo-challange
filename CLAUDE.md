@@ -11,3 +11,7 @@ Formatting
 - Fix: uv run --frozen ruff check *.py --fix
 - Sort imports: uv run --frozen ruff check --select I *.py --fix
 - Type checking: uv run --frozen mypy *.py
+
+Runtime
+- Long-running `procedural_reasoner` runs must always be started with `nohup` and redirected to a log file under `procedural_reasoner/.tmp/logs/`.
+- The default `procedural_reasoner` LLM request timeout is 900 seconds.
