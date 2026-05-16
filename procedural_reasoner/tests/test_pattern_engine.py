@@ -45,6 +45,9 @@ def test_select_patterns_keeps_candidate_focused_patterns() -> None:
     )
 
     assert selected
-    assert all(candidate in {pattern.source_column, pattern.target_column} for pattern in selected)
+    assert all(
+        candidate in {pattern.source_column, pattern.target_column}
+        for pattern in selected
+    )
     assert all(pattern.target_column == "OUT" for pattern in selected)
     assert all(pattern.source_column != "IN" for pattern in selected)

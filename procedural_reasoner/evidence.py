@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .candidates import DiffColumnAnalysis, ZeroDiffBlock, analyze_diff_column
 from .pattern_engine import extract_patterns, select_patterns
-from .step_state import StepIdentity
+from .step_state import StepIdentity, VisibleColumnRecord
 
 
 def _xor_bits(a: str, b: str) -> str:
@@ -20,7 +20,9 @@ def _bit_label(index: int) -> str:
 
 
 def _slice_label(start: int, end: int) -> str:
-    return _bit_label(start) if start == end else f"{_bit_label(start)}..{_bit_label(end)}"
+    return (
+        _bit_label(start) if start == end else f"{_bit_label(start)}..{_bit_label(end)}"
+    )
 
 
 def _format_pattern_bits(start: int | None, width: int | None) -> str:
@@ -40,13 +42,14 @@ class VisibleColumn:
     key: str
     display_name: str
     values: tuple[str, ...]
+    kind: str
 
 
 @dataclass(frozen=True)
 class DiffColumn:
     key: str
     display_name: str
-    source_step_token: str
+    source_column_id: str
     values: tuple[str, ...]
     analysis: DiffColumnAnalysis
     exact_row_pattern: RowDiffPattern
@@ -64,7 +67,7 @@ class TraceSnapshot:
 
 @dataclass(frozen=True)
 class EvidenceExample:
-    row: int
+    row_id: str
     source_value: str
     target_value: str
     observed_bits: str
@@ -126,33 +129,43 @@ def build_trace_snapshot(
     *,
     in_values: list[str],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list[VisibleColumnRecord],
     example_count: int,
 ) -> TraceSnapshot:
     visible_columns = [
-        VisibleColumn(key="IN", display_name="IN", values=tuple(in_values)),
-        VisibleColumn(key="OUT", display_name="OUT", values=tuple(out_values)),
+        VisibleColumn(
+            key="IN", display_name="IN", values=tuple(in_values), kind="input"
+        ),
+        VisibleColumn(
+            key="OUT", display_name="OUT", values=tuple(out_values), kind="output"
+        ),
     ]
     visible_columns.extend(
-        VisibleColumn(key=key, display_name=key, values=tuple(values))
-        for key, values in previous_steps.items()
+        VisibleColumn(
+            key=col.column_id,
+            display_name=col.column_id,
+            values=col.rows,
+            kind="derived",
+        )
+        for col in materialized_columns
     )
 
     diff_columns: list[DiffColumn] = []
-    for step_token, values in previous_steps.items():
+    for col in materialized_columns:
         diff_values = tuple(
             _xor_bits(
-                values[row_index] if row_index < len(values) else "?",
+                col.rows[row_index] if row_index < len(col.rows) else "?",
                 out_values[row_index] if row_index < len(out_values) else "?",
             )
             for row_index in range(len(out_values))
         )
         analysis = analyze_diff_column(list(diff_values[:example_count]))
+        diff_key = f"Diff_{col.column_id}_X_OUT"
         diff_columns.append(
             DiffColumn(
-                key=f"Diff_{step_token}_OUT",
-                display_name=f"Diff_{step_token}_OUT",
-                source_step_token=step_token,
+                key=diff_key,
+                display_name=diff_key,
+                source_column_id=col.column_id,
                 values=diff_values,
                 analysis=analysis,
                 exact_row_pattern=RowDiffPattern(
@@ -192,6 +205,7 @@ def _pattern_example(
     target_start: int | None,
     width: int | None,
     row_index: int,
+    example_count: int,
 ) -> EvidenceExample:
     if source_start is None or width is None:
         source_bits = source_value
@@ -202,8 +216,9 @@ def _pattern_example(
     else:
         target_bits = target_value[target_start : target_start + width]
     del source_column, target_column
+    row_id = f"Row_{row_index}" if row_index < example_count else "Row_target"
     return EvidenceExample(
-        row=row_index,
+        row_id=row_id,
         source_value=source_value,
         target_value=target_value,
         observed_bits=f"{source_bits} -> {target_bits}",
@@ -240,6 +255,7 @@ def _pattern_definition(
                 target_start=pattern.target_start,
                 width=pattern.width,
                 row_index=row_index,
+                example_count=len(columns["OUT"]) - 1,
             )
             for row_index in pattern.support_rows
         ),
@@ -253,6 +269,7 @@ def _pattern_definition(
                 target_start=pattern.target_start,
                 width=pattern.width,
                 row_index=row_index,
+                example_count=len(columns["OUT"]) - 1,
             )
             for row_index in pattern.exception_rows
         ),
@@ -264,15 +281,15 @@ def render_pattern_definition_summaries(
 ) -> list[str]:
     rendered: list[str] = []
     for pattern in pattern_definitions[:limit]:
-        support_rows = ", ".join(str(row) for row in pattern.supported_rows)
+        support_rows = ", ".join(f"Row_{row}" for row in pattern.supported_rows)
         exception_rows = (
-            ", ".join(str(row) for row in pattern.excluded_rows)
+            ", ".join(f"Row_{row}" for row in pattern.excluded_rows)
             if pattern.excluded_rows
             else "none"
         )
         example = (
-            "row {row}: {source} maps to {observed} in {target}".format(
-                row=pattern.matched_examples[0].row,
+            "{row}: {source} maps to {observed} in {target}".format(
+                row=pattern.matched_examples[0].row_id,
                 source=pattern.matched_examples[0].source_value,
                 observed=pattern.matched_examples[0].observed_bits,
                 target=pattern.matched_examples[0].target_value,
@@ -309,7 +326,9 @@ def _relation_examples(
     )
     matched_examples = tuple(
         EvidenceExample(
-            row=row_index,
+            row_id=f"Row_{row_index}"
+            if row_index < analysis.example_count
+            else "Row_target",
             source_value=source_values[row_index],
             target_value=target_values[row_index],
             observed_bits=diff_values[row_index],
@@ -318,7 +337,9 @@ def _relation_examples(
     )
     excluded_examples = tuple(
         EvidenceExample(
-            row=row_index,
+            row_id=f"Row_{row_index}"
+            if row_index < analysis.example_count
+            else "Row_target",
             source_value=source_values[row_index],
             target_value=target_values[row_index],
             observed_bits=diff_values[row_index],
@@ -393,8 +414,8 @@ def build_observation_evidence_bundle(
         _build_relation_evidence(
             relation_id=f"R{index}",
             relation_key=diff_column.key,
-            source_column=diff_column.source_step_token,
-            source_values=visible_columns[diff_column.source_step_token],
+            source_column=diff_column.source_column_id,
+            source_values=visible_columns[diff_column.source_column_id],
             target_column="OUT",
             target_values=visible_columns["OUT"],
             example_count=snapshot.example_count,
@@ -463,7 +484,7 @@ def build_candidate_evidence_bundle(
     candidate_values: list[str],
     in_values: list[str],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list[VisibleColumnRecord],
     example_count: int,
     observation_bundle: ObservationEvidenceBundle | None = None,
 ) -> CandidateEvidenceBundle:
@@ -471,7 +492,7 @@ def build_candidate_evidence_bundle(
         "IN": tuple(in_values),
         "OUT": tuple(out_values),
         candidate_expression: tuple(candidate_values),
-        **{name: tuple(values) for name, values in previous_steps.items()},
+        **{col.column_id: col.rows for col in materialized_columns},
     }
     all_patterns = extract_patterns(
         {name: list(values) for name, values in candidate_columns.items()},
@@ -507,15 +528,17 @@ def build_candidate_evidence_bundle(
             example_count=example_count,
         )
     ]
-    for index, step_name in enumerate(sorted(previous_steps), start=2):
+    for index, col in enumerate(
+        sorted(materialized_columns, key=lambda c: c.creation_index), start=2
+    ):
         relation_evidence.append(
             _build_relation_evidence(
                 relation_id=f"CR{index}",
-                relation_key=f"Diff_{candidate_label}_{step_name}",
+                relation_key=f"Diff_{candidate_label}_{col.column_id}",
                 source_column=candidate_expression,
                 source_values=tuple(candidate_values),
-                target_column=step_name,
-                target_values=tuple(previous_steps[step_name]),
+                target_column=col.column_id,
+                target_values=col.rows,
                 example_count=example_count,
             )
         )

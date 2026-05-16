@@ -16,7 +16,9 @@ Use this file together with `README.md`. The README defines the target architect
 6. Materialization and final-candidate dedup use canonical raw-expression identity, not row-value equality.
 7. Validators and LLM IO should use strict schemas with no extra fields.
 8. Nemotron is rewrite-only and must have a deterministic fallback.
-9. The dependency-clean implementation order is `05 -> 01 -> 02 -> 03 -> 04 -> 08 -> 06 -> 07 -> 09`.
+9. After the phase-09 cutover, run one hardening pass for contract cleanup and rewrite guardrails.
+10. The dependency-clean implementation order is `05 -> 01 -> 02 -> 03 -> 04 -> 08 -> 06 -> 07 -> 09 -> 10`.
+11. For `phase-10`, the build agent should execute directly from the file-by-file checklist in `phase-10-contract-hardening-and-rewrite-guardrails.md` rather than re-expanding that phase from this addendum.
 
 ## Current Code Anchors
 
@@ -178,6 +180,9 @@ Use strict models and validators across every phase.
 7. `phase-09`
    - remove free-form compaction
    - add grounded summaries and rewrite-only Nemotron
+
+8. `phase-10`
+   - use `phase-10-contract-hardening-and-rewrite-guardrails.md` as the concrete implementation checklist
 
 ## Test Rewrite Guidance
 

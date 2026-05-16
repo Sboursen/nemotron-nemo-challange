@@ -31,6 +31,13 @@ The new target system is different:
 3. The candidate-blind observation cutover from the old phase 3 is still valid.
 4. The grouped candidate-local evidence direction from the old phase 4 is still valid.
 5. The old phase-05 to phase-08 plan is not valid anymore because it still assumes single-choice step advancement and `Step_X` as both reasoning-step id and visible-column id.
+6. After the grounded-summary and rewrite cutover, phase 10 hardens validator, prompt, and cleanup gaps that were only visible once phase 09 became real.
+7. Phase 11 then normalizes saved LLM response artifacts into canonical parsed JSON plus investigation metadata so prompt and validator failures can be debugged from one stable on-disk surface.
+8. Phase 12 tightens the observation, candidate, and deduction prompt contracts so field meaning and output-construction guidance are explicit without wasting prompt tokens.
+9. Phase 13 hardens the grounded compaction and rewrite boundary so the final narrative path stays fact-preserving, plural-materialization-safe, and token-efficient.
+10. Phase 14 reduces prompt-surface evidence bloat with a minimal filtering and projection layer so observation and candidate prompts stop carrying unnecessary raw evidence payload.
+11. Phase 15 restores dropped observation pattern examples, widens observation prompt-facing pattern coverage, and reframes observation claims as grouped grounded synthesis rather than one-pattern paraphrase.
+12. Phase 15 is now implemented in the active `renderer.py` and observation prompt template/test surfaces.
 
 ## Core Identity Split
 
@@ -698,6 +705,11 @@ The style target should be closer to the richer narrative seen in `references/to
 7. `phase-06-full-frontier-eligibility-and-multi-materialization.md`
 8. `phase-07-runtime-validator-and-artifact-cutover.md`
 9. `phase-09-grounded-summary-nemotron-rewrite-and-final-cot.md`
+10. `phase-10-contract-hardening-and-rewrite-guardrails.md`
+11. `phase-11-response-artifacts-and-provider-investigation.md`
+12. `phase-12-prompt-contract-standardization-and-token-budget.md`
+13. `phase-13-grounded-compaction-and-rewrite-budget.md`
+14. `phase-14-prompt-evidence-filtering-and-budget-guardrails.md`
 
 ## Build Agent Notes
 

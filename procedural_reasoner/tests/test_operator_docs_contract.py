@@ -83,11 +83,10 @@ def test_definition_key_lookup_aligns_with_docs_and_aliases() -> None:
 def test_prompt_examples_use_normalized_step_tokens_and_active_fused_forms() -> None:
     candidates_prompt = _load_prompt_text("candidates_prompt_template.md")
     deduction_prompt = _load_prompt_text("deduction_prompt_template.md")
-    compacting_prompt = _load_prompt_text("compacting_prompt.md")
 
     assert "NOT_SHL_7(IN)" in candidates_prompt
     assert "NOT(SHL_7(IN))" not in candidates_prompt
     assert "StepA" not in candidates_prompt
     assert "StepA" not in deduction_prompt
-    assert "StepA" not in compacting_prompt
-    assert "Step_A" in candidates_prompt
+    assert "Step_A" not in candidates_prompt
+    assert "source_column_ids" in candidates_prompt

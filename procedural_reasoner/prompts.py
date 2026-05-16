@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -32,7 +33,7 @@ REASONER_SYSTEM_PROMPT = SYSTEM_PROMPT
 OBSERVATIONS_PROMPT_TEMPLATE = _load_prompt_text("observations_prompt_template.md")
 CANDIDATES_PROMPT_TEMPLATE = _load_prompt_text("candidates_prompt_template.md")
 DEDUCTION_PROMPT_TEMPLATE = _load_prompt_text("deduction_prompt_template.md")
-COMPACTING_PROMPT_TEMPLATE = _load_prompt_text("compacting_prompt.md")
+GROUNDED_REWRITE_PROMPT_TEMPLATE = _load_prompt_text("grounded_rewrite_prompt.md")
 
 
 def get_operator_definition(expr: str) -> str:
@@ -77,63 +78,52 @@ def _render_prompt(template: str, **replacements: str) -> str:
 
 
 def build_observations_prompt(
-    truth_table: str, target_step_label: str, target_expr: str
+    observation_input: dict[str, object],
+    observation_packet: str,
 ) -> str:
-    del target_expr
+    from .renderer import project_observation_input_for_prompt
+
     return _render_prompt(
         OBSERVATIONS_PROMPT_TEMPLATE,
-        truth_table=truth_table,
-        target_step_label=target_step_label,
+        observation_input_json=json.dumps(
+            project_observation_input_for_prompt(observation_input), indent=2
+        ),
+        observation_packet=observation_packet,
     )
 
 
 def build_candidates_prompt(
-    observations_json: str,
+    candidate_input: dict[str, object],
     candidate_packet: str,
-    target_step_label: str,
-    target_expr: str,
 ) -> str:
-    del target_step_label, target_expr
+    from .renderer import project_candidate_input_for_prompt
+
     return _render_prompt(
         CANDIDATES_PROMPT_TEMPLATE,
-        observations_json=observations_json,
+        candidate_input_json=json.dumps(
+            project_candidate_input_for_prompt(candidate_input), indent=2
+        ),
         candidate_packet=candidate_packet,
     )
 
 
 def build_deduction_prompt(
-    observations_json: str,
-    candidates_json: str,
-    candidate_packet: str,
-    preferred_candidate_label: str,
-    preferred_candidate_expression: str,
-    preferred_candidate_definition_keys: tuple[str, ...],
+    deduction_input: dict[str, object],
+    deduction_packet: str,
 ) -> str:
     return _render_prompt(
         DEDUCTION_PROMPT_TEMPLATE,
-        observations_json=observations_json,
-        candidates_json=candidates_json,
-        candidate_packet=candidate_packet,
-        preferred_candidate_label=preferred_candidate_label,
-        preferred_candidate_expression=preferred_candidate_expression,
-        definition_section=_format_definition_section_by_keys(
-            preferred_candidate_definition_keys
-        ),
+        deduction_input_json=json.dumps(deduction_input, indent=2),
+        deduction_packet=deduction_packet,
     )
 
 
-def build_compacting_prompt(
-    observation_response: str,
-    candidate_response: str,
-    deduction_response: str,
-) -> str:
+def build_grounded_rewrite_prompt(problem_summary_json: str) -> str:
     return _render_prompt(
-        COMPACTING_PROMPT_TEMPLATE,
-        observation_response=observation_response,
-        candidate_response=candidate_response,
-        deduction_response=deduction_response,
+        GROUNDED_REWRITE_PROMPT_TEMPLATE,
+        grounded_problem_summary_json=problem_summary_json,
     )
 
 
-def build_prompt(truth_table: str, target_step_label: str, target_expr: str) -> str:
-    return build_observations_prompt(truth_table, target_step_label, target_expr)
+def build_prompt(observation_input: dict[str, object], observation_packet: str) -> str:
+    return build_observations_prompt(observation_input, observation_packet)

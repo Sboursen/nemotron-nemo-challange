@@ -5,6 +5,7 @@ from __future__ import annotations
 from .candidates import VisibleCandidate
 from .pattern_engine import extract_patterns, render_pattern_summaries
 from .renderer import render_candidate_packet, render_observation_packet
+from .step_state import VisibleColumnRecord
 
 
 def render_llm_observation_packet(
@@ -13,18 +14,16 @@ def render_llm_observation_packet(
     step_label: str,
     in_values: list[str],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list[VisibleColumnRecord],
     example_count: int,
-    target_expression: str = "OUT",
 ) -> str:
     return render_observation_packet(
         step_number=step_number,
         step_label=step_label,
         in_values=in_values,
         out_values=out_values,
-        previous_steps=previous_steps,
+        materialized_columns=materialized_columns,
         example_count=example_count,
-        target_expression=target_expression,
     )
 
 
@@ -35,9 +34,8 @@ def render_llm_candidate_packet(
     shown_candidates: list[VisibleCandidate],
     in_values: list[str],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list[VisibleColumnRecord],
     example_count: int,
-    target_expression: str | None = None,
 ) -> str:
     return render_candidate_packet(
         step_number=step_number,
@@ -45,13 +43,14 @@ def render_llm_candidate_packet(
         shown_candidates=shown_candidates,
         in_values=in_values,
         out_values=out_values,
-        previous_steps=previous_steps,
+        materialized_columns=materialized_columns,
         example_count=example_count,
-        target_expression=target_expression,
     )
 
 
-def summarize_patterns(columns: dict[str, list[str]], *, example_count: int) -> list[str]:
+def summarize_patterns(
+    columns: dict[str, list[str]], *, example_count: int
+) -> list[str]:
     return render_pattern_summaries(
         extract_patterns(columns, example_count=example_count),
         limit=6,

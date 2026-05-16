@@ -7,13 +7,10 @@ from procedural_reasoner.dag import build_dag
 from procedural_reasoner.evaluator import Evaluator, _execute_op
 
 from procedural_reasoner.candidates import (
-    Candidate,
-    CandidateSet,
     VisibleCandidate,
     VisibleCandidateFeatures,
     analyze_diff_column,
     build_negative_vocabulary,
-    build_visible_candidate_ranking,
     build_visible_candidate_features,
     build_visible_candidate_features_from_evidence_bundle,
     build_visible_frontier,
@@ -22,14 +19,26 @@ from procedural_reasoner.candidates import (
     build_visible_score_vector,
     extract_visible_candidate_features_from_relation_evidence,
     extract_visible_candidate_features,
-    generate_negatives,
     pack_visible_score_vector,
     rank_visible_candidates,
-    select_winner,
 )
 from procedural_reasoner.evidence import build_candidate_evidence_bundle
 from procedural_reasoner.formula import parse_formula
-from procedural_reasoner.residuals import ResidualMask
+from procedural_reasoner.step_state import VisibleColumnRecord
+
+
+def _col(name: str, values: list[str], idx: int = 1) -> VisibleColumnRecord:
+    return VisibleColumnRecord(
+        column_id=name,
+        expression=f"{name}(IN)",
+        raw_expression=f"{name}(IN)",
+        rows=tuple(values),
+        produced_by_step_id="Step_1",
+        consumed_node_ids=(idx,),
+        source_column_ids=("IN",),
+        creation_index=idx,
+        diff_column_id=f"Diff_{name}_X_OUT",
+    )
 
 
 def _evaluate_dag_state(formula_text: str) -> tuple[list, dict[str, list[str]]]:
@@ -84,7 +93,7 @@ def _visible_candidate(
     *,
     label: str,
     expression: str,
-    values: list[str],
+    rows: list[str],
     consumed_node_ids: tuple[int, ...],
     operator: str = "SHL",
     amount: int | None = 1,
@@ -93,124 +102,14 @@ def _visible_candidate(
     return VisibleCandidate(
         label=label,
         expression=expression,
-        values=values,
+        rows=rows,
         operator=operator,
         amount=amount,
         is_on_formula=is_on_formula,
         consumed_node_ids=consumed_node_ids,
         source_node_ids=consumed_node_ids,
+        raw_expression=expression,
     )
-
-
-class TestSelectWinner:
-    def test_selects_highest_support(self) -> None:
-        candidates = [
-            Candidate(
-                node_id=1,
-                operator="SHL",
-                amount=1,
-                label="SHL_1",
-                values=["01100010"],
-                support=ResidualMask(("0", "0", "0", "0", "0", "0", "0", "0")),
-                is_on_formula=True,
-            ),
-            Candidate(
-                node_id=2,
-                operator="NOT",
-                amount=None,
-                label="NOT",
-                values=["01001110"],
-                support=ResidualMask(("1", "1", "?", "?", "?", "?", "?", "?")),
-                is_on_formula=True,
-            ),
-        ]
-        winner = select_winner(candidates)
-        assert winner.node_id == 1  # Higher support score
-
-    def test_stable_tiebreaking_by_node_id(self) -> None:
-        mask = ResidualMask(("0", "0", "0", "0", "0", "0", "0", "0"))
-        candidates = [
-            Candidate(
-                node_id=2,
-                operator="SHL",
-                amount=1,
-                label="SHL_1",
-                values=["01100010"],
-                support=mask,
-                is_on_formula=True,
-            ),
-            Candidate(
-                node_id=1,
-                operator="NOT",
-                amount=None,
-                label="NOT",
-                values=["01001110"],
-                support=mask,
-                is_on_formula=True,
-            ),
-        ]
-        winner = select_winner(candidates)
-        assert winner.node_id == 1  # Lower ID wins tie
-
-    def test_only_on_formula_candidates(self) -> None:
-        mask = ResidualMask(("0", "0", "0", "0", "0", "0", "0", "0"))
-        candidates = [
-            Candidate(
-                node_id=1,
-                operator="SHL",
-                amount=1,
-                label="SHL_1",
-                values=["01100010"],
-                support=mask,
-                is_on_formula=True,
-            ),
-        ]
-        winner = select_winner(candidates)
-        assert winner.is_on_formula
-
-
-class TestGenerateNegatives:
-    def test_negative_count_respected(self) -> None:
-        negs = generate_negatives(
-            ready_values={"IN": ["10110001"]},
-            count=1,
-        )
-        assert len(negs) == 1
-
-        negs = generate_negatives(
-            ready_values={"IN": ["10110001"]},
-            count=3,
-        )
-        assert len(negs) == 3
-
-    def test_negatives_are_single_operator(self) -> None:
-        negs = generate_negatives(
-            ready_values={"IN": ["10110001"]},
-            count=5,
-        )
-        for neg in negs:
-            assert neg.is_on_formula is False
-
-    def test_negatives_exclude_preferred(self) -> None:
-        negs = generate_negatives(
-            ready_values={"IN": ["10110001"]},
-            count=5,
-            preferred_label="SHL_1",
-        )
-        for neg in negs:
-            assert neg.label != "SHL_1"
-
-    def test_negatives_exclude_exclude_labels(self) -> None:
-        negs = generate_negatives(
-            ready_values={"IN": ["10110001"]},
-            count=5,
-            preferred_label="SHL_1",
-            exclude_labels={"NOT", "SHR_2"},
-        )
-        for neg in negs:
-            assert neg.label != "SHL_1"
-            assert neg.label != "NOT"
-            assert neg.label != "SHR_2"
 
 
 class TestVisibleFrontier:
@@ -324,11 +223,11 @@ class TestVisibleFrontier:
             evaluator_state=state,
             processed_node_ids={0, 1},
             materialized_expressions={"SHL_1(IN)"},
-            materialized_expression_tokens={"SHL_1(IN)": "Step_A"},
+            materialized_expression_tokens={"SHL_1(IN)": "Col_1"},
         )
 
         assert [candidate.label for candidate in frontier] == ["ROTL_1"]
-        assert [candidate.expression for candidate in frontier] == ["ROTL_1(Step_A)"]
+        assert [candidate.expression for candidate in frontier] == ["ROTL_1(Col_1)"]
 
 
 class TestVisibleNegativeVocabulary:
@@ -362,22 +261,24 @@ class TestVisibleNegativeVocabulary:
         negatives = build_negative_vocabulary(
             visible_source_values={
                 "IN": ["10110001"],
-                "Step_A": ["01100010"],
+                "Col_1": ["01100010"],
             }
         )
 
         expressions = {candidate.expression for candidate in negatives}
-        assert "NOT_SHR_2(Step_A)" in expressions
+        assert "NOT_SHR_2(Col_1)" in expressions
 
 
 class TestVisibleSources:
-    def test_build_visible_source_values_only_tracks_visible_trace_columns(self) -> None:
+    def test_build_visible_source_values_only_tracks_visible_trace_columns(
+        self,
+    ) -> None:
         assert build_visible_source_values(
             in_values=["10110001", "11110000", "?"],
-            previous_steps={"Step_A": ["01100010", "11000000", "?"]},
+            materialized_columns=[_col("Col_1", ["01100010", "11000000", "?"])],
         ) == {
             "IN": ["10110001", "11110000", "?"],
-            "Step_A": ["01100010", "11000000", "?"],
+            "Col_1": ["01100010", "11000000", "?"],
         }
 
 
@@ -440,12 +341,12 @@ class TestVisibleFeatureExtraction:
         features = extract_visible_candidate_features(
             primary_diffs=["00000000", "00000001", "00000011"],
             secondary_diffs={
-                "Step_B": ["00011111", "00011111"],
-                "Step_A": ["11100000", "11100000"],
+                "Col_2": ["00011111", "00011111"],
+                "Col_1": ["11100000", "11100000"],
             },
         )
 
-        assert [name for name, _ in features.secondary] == ["Step_A", "Step_B"]
+        assert [name for name, _ in features.secondary] == ["Col_1", "Col_2"]
         assert features.primary_full_bits == 6
         assert features.largest_primary_partial_block_area == 18
         assert features.largest_primary_partial_block_rows == 3
@@ -461,10 +362,10 @@ class TestVisibleFeatureExtraction:
         features = build_visible_candidate_features(
             candidate_values=["00000000", "00000000", "00000000", "?"],
             out_values=["00000000", "00000001", "00000011", "?"],
-            previous_steps={
-                "Step_B": ["00011111", "00011111", "?", "?"],
-                "Step_A": ["11100000", "11100000", "?", "?"],
-            },
+            materialized_columns=[
+                _col("Col_2", ["00011111", "00011111", "?", "?"]),
+                _col("Col_1", ["11100000", "11100000", "?", "?"]),
+            ],
             example_count=3,
         )
 
@@ -477,15 +378,15 @@ class TestVisibleFeatureExtraction:
     def test_scheduler_features_can_be_derived_from_relation_evidence(self) -> None:
         candidate_values = ["00000000", "00000000", "00000000", "?"]
         out_values = ["00000000", "00000001", "00000011", "?"]
-        previous_steps = {
-            "Step_B": ["00011111", "00011111", "?", "?"],
-            "Step_A": ["11100000", "11100000", "?", "?"],
-        }
+        materialized_columns = [
+            _col("Col_2", ["00011111", "00011111", "?", "?"]),
+            _col("Col_1", ["11100000", "11100000", "?", "?"]),
+        ]
 
         direct = build_visible_candidate_features(
             candidate_values=candidate_values,
             out_values=out_values,
-            previous_steps=previous_steps,
+            materialized_columns=materialized_columns,
             example_count=3,
         )
         evidence_bundle = build_candidate_evidence_bundle(
@@ -494,7 +395,7 @@ class TestVisibleFeatureExtraction:
             candidate_values=candidate_values,
             in_values=["10110001", "11110000", "10101010", "?"],
             out_values=out_values,
-            previous_steps=previous_steps,
+            materialized_columns=materialized_columns,
             example_count=3,
         )
 
@@ -509,10 +410,13 @@ class TestVisibleFeatureExtraction:
             if relation.target_column != "OUT"
         )
 
-        assert extract_visible_candidate_features_from_relation_evidence(
-            primary_relation=primary_relation,
-            secondary_relations=secondary_relations,
-        ) == direct
+        assert (
+            extract_visible_candidate_features_from_relation_evidence(
+                primary_relation=primary_relation,
+                secondary_relations=secondary_relations,
+            )
+            == direct
+        )
 
     def test_rank_visible_candidates_can_score_from_prebuilt_evidence(
         self, monkeypatch
@@ -520,21 +424,23 @@ class TestVisibleFeatureExtraction:
         candidate = _visible_candidate(
             label="SHL_1",
             expression="SHL_1(IN)",
-            values=["00000000", "00000000", "?"],
+            rows=["00000000", "00000000", "?"],
             consumed_node_ids=(1,),
         )
         evidence_bundle = build_candidate_evidence_bundle(
             candidate_label=candidate.label,
             candidate_expression=candidate.expression,
-            candidate_values=candidate.values,
+            candidate_values=candidate.rows,
             in_values=["10110001", "11110000", "?"],
             out_values=["00000000", "00000000", "?"],
-            previous_steps={},
+            materialized_columns=[],
             example_count=2,
         )
 
         def _fail_direct_recompute(**_: object) -> VisibleCandidateFeatures:
-            raise AssertionError("direct value-diff feature extraction should be bypassed")
+            raise AssertionError(
+                "direct value-diff feature extraction should be bypassed"
+            )
 
         monkeypatch.setattr(
             candidates_module,
@@ -545,13 +451,19 @@ class TestVisibleFeatureExtraction:
         ranked = rank_visible_candidates(
             visible_candidates=[candidate],
             out_values=["00000000", "00000000", "?"],
-            previous_steps={},
+            materialized_columns=[],
             example_count=2,
-            candidate_evidence_bundles={(candidate.label, candidate.expression): evidence_bundle},
+            candidate_evidence_bundles={
+                (candidate.label, candidate.expression): evidence_bundle
+            },
         )
 
-        assert ranked[0].features == build_visible_candidate_features_from_evidence_bundle(
-            evidence_bundle
+        assert ranked[0].candidate.expression == "SHL_1(IN)"
+        assert ranked[0].packed_score == pack_visible_score_vector(
+            build_visible_score_vector(
+                build_visible_candidate_features_from_evidence_bundle(evidence_bundle)
+            ),
+            build_visible_score_bounds(example_count=2, secondary_count=0),
         )
 
 
@@ -585,26 +497,26 @@ class TestVisibleRanking:
         low_id = _visible_candidate(
             label="B",
             expression="B(IN)",
-            values=["00000000", "00000000"],
+            rows=["00000000", "00000000"],
             consumed_node_ids=(1,),
         )
         high_id = _visible_candidate(
             label="A",
             expression="A(IN)",
-            values=["00000000", "00000000"],
+            rows=["00000000", "00000000"],
             consumed_node_ids=(2,),
         )
         same_id_later_label = _visible_candidate(
             label="C",
             expression="C(IN)",
-            values=["00000000", "00000000"],
+            rows=["00000000", "00000000"],
             consumed_node_ids=(2,),
         )
 
         ranked = rank_visible_candidates(
             visible_candidates=[same_id_later_label, high_id, low_id],
             out_values=["00000000", "00000000", "?"],
-            previous_steps={},
+            materialized_columns=[],
             example_count=2,
         )
 
@@ -614,13 +526,13 @@ class TestVisibleRanking:
         direct = _visible_candidate(
             label="SHL_1",
             expression="SHL_1(IN)",
-            values=["00000001", "00000001"],
+            rows=["00000001", "00000001"],
             consumed_node_ids=(1,),
         )
         fused = _visible_candidate(
             label="NOT_SHL_1",
             expression="NOT_SHL_1(IN)",
-            values=["00000000", "00000000"],
+            rows=["00000000", "00000000"],
             consumed_node_ids=(1, 2),
             operator="NOT_SHL",
         )
@@ -628,71 +540,17 @@ class TestVisibleRanking:
         ranked = rank_visible_candidates(
             visible_candidates=[direct, fused],
             out_values=["00000000", "00000000", "?"],
-            previous_steps={},
+            materialized_columns=[],
             example_count=2,
         )
 
         assert [entry.candidate.label for entry in ranked] == ["NOT_SHL_1", "SHL_1"]
         assert ranked[0].packed_score > ranked[1].packed_score
 
-    def test_build_visible_candidate_ranking_pads_negatives_from_visible_sources(
-        self,
-    ) -> None:
-        only_candidate = _visible_candidate(
-            label="SHL_1",
-            expression="SHL_1(IN)",
-            values=["00000000", "00000000"],
-            consumed_node_ids=(1,),
-        )
-
-        ranking = build_visible_candidate_ranking(
-            visible_candidates=[only_candidate],
-            visible_source_values={"IN": ["10110001", "11110000", "?"]},
-            out_values=["00000000", "00000000", "?"],
-            previous_steps={},
-            example_count=2,
-        )
-
-        assert ranking.preferred.candidate.label == "SHL_1"
-        assert ranking.positives == ()
-        assert len(ranking.negatives) == 2
-        assert all(
-            candidate.expression != "SHL_1(IN)" for candidate in ranking.negatives
-        )
-        assert all(candidate.expression.endswith("(IN)") for candidate in ranking.negatives)
-
     def test_score_vector_matches_phase_two_features(self) -> None:
         features = extract_visible_candidate_features(
             primary_diffs=["00000000", "00000001", "00000011"],
-            secondary_diffs={"Step_A": ["11100000", "11100000"]},
+            secondary_diffs={"Col_1": ["11100000", "11100000"]},
         )
 
         assert build_visible_score_vector(features) == (6, 18, 3, 6, 32, 5, 10, 1, 1, 1)
-
-
-class TestCandidateSet:
-    def test_candidate_set_contains_winner_and_negatives(self) -> None:
-        mask = ResidualMask(("0", "0", "0", "0", "0", "0", "0", "0"))
-        winner = Candidate(
-            node_id=1,
-            operator="SHL",
-            amount=1,
-            label="SHL_1",
-            values=["01100010"],
-            support=mask,
-            is_on_formula=True,
-        )
-        negs = [
-            Candidate(
-                node_id=-1,
-                operator="NOT",
-                amount=None,
-                label="NOT",
-                values=["01001110"],
-                support=ResidualMask.unknown(),
-                is_on_formula=False,
-            )
-        ]
-        cs = CandidateSet(winner=winner, positives=[], negatives=negs)
-        assert cs.winner == winner
-        assert len(cs.negatives) == 1

@@ -2,28 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from .candidates import VisibleCandidate
-
-_SECTION_PATTERN = re.compile(
-    r"^#### (?P<name>Observations|Candidates|Deduction|Chosen Candidate)\n(?P<body>.*?)(?=^#### |\Z)",
-    re.MULTILINE | re.DOTALL,
-)
-
-
-def _step_suffix(step_number: int) -> str:
-    if step_number < 1:
-        raise ValueError("step_number must be positive")
-
-    chars: list[str] = []
-    index = step_number
-    while index > 0:
-        index -= 1
-        chars.append(chr(ord("A") + (index % 26)))
-        index //= 26
-    return "".join(reversed(chars))
 
 
 def _split_top_level_args(text: str) -> tuple[str, ...]:
@@ -61,10 +42,6 @@ def _extract_source_expressions(expression: str) -> tuple[str, ...]:
 
 
 def _normalize_reference_name(source_expression: str) -> str:
-    if source_expression == "IN":
-        return source_expression
-    if source_expression.startswith("Step "):
-        return source_expression.replace(" ", "_")
     return source_expression
 
 
@@ -85,14 +62,41 @@ class StepIdentity:
     step_number: int
     token: str
     display_label: str
-    diff_key: str
+
+
+@dataclass(frozen=True)
+class VisibleColumnRecord:
+    column_id: str
+    expression: str
+    raw_expression: str
+    rows: tuple[str, ...]
+    produced_by_step_id: str
+    consumed_node_ids: tuple[int, ...]
+    source_column_ids: tuple[str, ...]
+    creation_index: int
+    diff_column_id: str
+
+
+@dataclass(frozen=True)
+class ReasoningStepRecord:
+    step_id: str
+    trace_snapshot: object
+    observation_input: dict | None = None
+    observation_output: dict | None = None
+    candidate_input: dict | None = None
+    candidate_output: dict | None = None
+    deduction_input: dict | None = None
+    deduction_output: dict | None = None
+    materialized_column_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class CandidateRecord:
+    candidate_id: str
     label: str
     expression: str
-    values: tuple[str, ...]
+    raw_expression: str
+    rows: tuple[str, ...]
     operator: str
     base_operator: str
     amount: int | None
@@ -110,51 +114,129 @@ class CandidateRecord:
 @dataclass(frozen=True)
 class ObservationRecord:
     step: StepIdentity
-    target_expression: str
     evidence_bundle: object
 
 
 @dataclass(frozen=True)
 class CandidateEvaluationRecord:
+    candidate_id: str
     label: str
     expression: str
-    fit: str
+    summary: str
     observation_refs: tuple[str, ...]
     candidate_refs: tuple[str, ...]
     matched_examples: tuple[dict[str, object], ...]
     excluded_examples: tuple[dict[str, object], ...]
-    limitations: str
+    exception_analysis: str
+    implication_for_search: str
 
 
 @dataclass(frozen=True)
 class DeductionRecord:
-    deduction: str
-    chosen_expression: str
+    summary: str
+    matched_examples: tuple[dict[str, object], ...]
+    excluded_examples: tuple[dict[str, object], ...]
+    exception_analysis: str
+    implication_for_search: str
+    materialized_candidate_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
-class CompactionRecord:
+class GroundedObservationRecord:
+    entry_id: str
+    kind: str
+    name: str
+    evidence_refs: tuple[str, ...]
+    summary: str
+    matched_examples: tuple[str, ...]
+    excluded_examples: tuple[str, ...]
+    exception_analysis: str
+    implication_for_search: str
+
+
+@dataclass(frozen=True)
+class GroundedCandidateSummaryRecord:
+    candidate_id: str
+    label: str
+    expression: str
+    observation_refs: tuple[str, ...]
+    candidate_refs: tuple[str, ...]
+    summary: str
+    matched_examples: tuple[str, ...]
+    excluded_examples: tuple[str, ...]
+    exception_analysis: str
+    implication_for_search: str
+
+
+@dataclass(frozen=True)
+class GroundedDeductionSummaryRecord:
+    summary: str
+    matched_examples: tuple[str, ...]
+    excluded_examples: tuple[str, ...]
+    exception_analysis: str
+    implication_for_search: str
+    materialized_candidate_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GroundedMaterializedColumnRecord:
+    column_id: str
+    candidate_id: str
+    expression: str
+    source_column_ids: tuple[str, ...]
+    diff_column_id: str
+    target_value: str
+
+
+@dataclass(frozen=True)
+class GroundedStepSummaryRecord:
+    step_id: str
+    observations: tuple[GroundedObservationRecord, ...]
+    candidate_summaries: tuple[GroundedCandidateSummaryRecord, ...]
+    deduction_summary: GroundedDeductionSummaryRecord
+    materialized_columns: tuple[GroundedMaterializedColumnRecord, ...]
+
+
+@dataclass(frozen=True)
+class GroundedProblemSummaryRecord:
+    problem_id: str
+    target_input: str
+    step_summaries: tuple[GroundedStepSummaryRecord, ...]
+    final_formula_summary: str
+    target_evaluation_summary: str
+    final_answer: str
+
+
+@dataclass(frozen=True)
+class RewriteStepRecord:
+    step_id: str
     observations: str
-    candidates: str
-    deduction: str
-    chosen_expression: str
-    raw_markdown: str
+    candidate_evaluation: str
+    materialization_decision: str
+
+
+@dataclass(frozen=True)
+class RewriteRecord:
+    target_problem: str
+    steps: tuple[RewriteStepRecord, ...]
+    formula_assembly: str
+    final_answer: str
+    raw_json: str
 
 
 def build_step_identity(step_number: int) -> StepIdentity:
-    suffix = _step_suffix(step_number)
-    token = f"Step_{suffix}"
+    token = f"Step_{step_number}"
     return StepIdentity(
         step_number=step_number,
         token=token,
-        display_label=f"Step {suffix}",
-        diff_key=f"Diff_{token}_OUT",
+        display_label=f"Step {step_number}",
     )
 
 
 def build_candidate_record(
     candidate: VisibleCandidate,
     *,
+    candidate_id: str,
     evidence_bundle: object | None = None,
 ) -> CandidateRecord:
     source_expressions = _extract_source_expressions(candidate.expression)
@@ -162,9 +244,11 @@ def build_candidate_record(
         _build_definition_identity(candidate.operator, candidate.amount)
     )
     return CandidateRecord(
+        candidate_id=candidate_id,
         label=candidate.label,
         expression=candidate.expression,
-        values=tuple(candidate.values),
+        raw_expression=candidate.raw_expression or candidate.expression,
+        rows=tuple(candidate.rows),
         operator=candidate.operator,
         base_operator=base_operator,
         amount=amount,
@@ -183,52 +267,4 @@ def build_candidate_record(
         consumed_node_ids=candidate.consumed_node_ids,
         source_node_ids=candidate.source_node_ids,
         evidence_bundle=evidence_bundle,
-    )
-
-
-def parse_compaction_record(
-    markdown: str,
-    *,
-    expected_chosen_expression: str | None = None,
-    candidate_expressions: set[str] | None = None,
-) -> CompactionRecord:
-    sections = {
-        match.group("name"): match.group("body").strip()
-        for match in _SECTION_PATTERN.finditer(markdown.strip())
-    }
-    candidates = sections.get("Candidates")
-    observations = sections.get("Observations")
-    deduction = sections.get("Deduction")
-    chosen_block = sections.get("Chosen Candidate")
-    if not observations or not candidates or not deduction or not chosen_block:
-        raise ValueError(
-            "Compacted response must contain observations, candidates, deduction, and chosen sections"
-        )
-
-    chosen_expression = chosen_block.strip()
-    if chosen_expression.startswith("`") and chosen_expression.endswith("`"):
-        chosen_expression = chosen_expression[1:-1].strip()
-    if not chosen_expression:
-        raise ValueError("Compacted response chosen candidate must be non-empty")
-    if (
-        expected_chosen_expression is not None
-        and chosen_expression != expected_chosen_expression
-    ):
-        raise ValueError(
-            "Compacted response chosen candidate must match the preferred expression"
-        )
-    if (
-        candidate_expressions is not None
-        and chosen_expression not in candidate_expressions
-    ):
-        raise ValueError(
-            "Compacted response chosen candidate must match one of the shown candidate expressions"
-        )
-
-    return CompactionRecord(
-        observations=observations,
-        candidates=candidates,
-        deduction=deduction,
-        chosen_expression=chosen_expression,
-        raw_markdown=markdown,
     )

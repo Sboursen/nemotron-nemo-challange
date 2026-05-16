@@ -54,28 +54,37 @@ Each run currently produces:
 - `<problem_id>/cot.md`: rendered final CoT when the problem succeeds
 - `<problem_id>/result.json`: per-problem metadata, formula, and status
 - `<problem_id>/error.json`: per-problem failure record when generation fails
+- `<problem_id>/grounded_problem_summary.json`: deterministic grounded summary aggregated across all narrated steps
+- `<problem_id>/rewrite_prompt.md`: user-only grounded rewrite prompt when the rewrite stage runs
+- `<problem_id>/rewrite_response.json`: canonical parsed grounded rewrite response when JSON parsing succeeds
+- `<problem_id>/rewrite_response_raw.txt`: fallback raw grounded rewrite text only when JSON parsing fails
+- `<problem_id>/rewrite_response_meta.json`: provider response metadata and any explicit non-content message extras returned by the endpoint
+- `<problem_id>/rewrite_record.json`: validated rewrite record when available
 - `<problem_id>/step_XX_Step_Y/semantic_state.json`: semantic step state snapshot
-- `<problem_id>/step_XX_Step_Y/*_prompt.md`: raw prompts for observation, candidate, deduction, and compaction calls when that step uses the LLM
-- `<problem_id>/step_XX_Step_Y/*_response.*`: raw LLM outputs for those calls
-- `<problem_id>/step_XX_Step_Y/compaction_record.json`: validated compacted section record when available
+- `<problem_id>/step_XX_Step_Y/grounded_step_summary.json`: deterministic grounded summary for that reasoning step
+- `<problem_id>/step_XX_Step_Y/*_prompt.md`: raw prompts for observation, candidate, and deduction calls when that step uses the LLM
+- `<problem_id>/step_XX_Step_Y/observation_response.json`, `candidate_response.json`, `deduction_response.json`: canonical parsed phase responses when JSON parsing succeeds
+- `<problem_id>/step_XX_Step_Y/observation_response_raw.txt`, `candidate_response_raw.txt`, `deduction_response_raw.txt`: fallback raw phase text only when JSON parsing fails
+- `<problem_id>/step_XX_Step_Y/observation_response_meta.json`, `candidate_response_meta.json`, `deduction_response_meta.json`: provider response metadata and any explicit non-content message extras returned by the endpoint
 
-The runtime uses 4 LLM calls for each narrated reasoning step that needs reasoning:
+The runtime uses 3 LLM calls for each narrated reasoning step that needs reasoning:
 
 - observation
 - candidate evaluation
 - deduction
-- compaction
 
-The compaction call is sent without the shared system prompt.
+After all narrated reasoning steps are complete, the runtime optionally runs 1 user-only rewrite call over the grounded problem summary.
+
+The rewrite call is sent without the shared system prompt.
 Later final calculation-only steps skip LLM reasoning unless the whole formula has exactly one step.
 
-Candidate labels stay bare, such as `NOT_SHL_7`, while `chosen` values use the exact visible expression such as `NOT_SHL_7(IN)`.
-Final CoT headings and tables are deterministic, while the per-step prose under `#### Observations`, `#### Candidates`, and `#### Deduction` comes from validated compaction output.
+Candidate labels stay bare, such as `NOT_SHL_7`, while deduction materializes the exact visible candidate ids such as `Step_1_Cand_1`.
+Final CoT headings, visible-trace tables, target calculation, materialized columns, and fallback prose are deterministic. The optional rewrite stage only rewrites already-grounded step narratives and formula-assembly prose.
 
 Current runtime note:
 
-- the live observation, candidate, and deduction JSON shapes are still the pre-refactor ones
-- planned next-shape documentation lives under `plan/evidence_registry_refactor/`
+- the live observation, candidate, deduction, grounded-summary, and rewrite contracts are defined by the runtime modules under `procedural_reasoner/`
+- plan and migration notes live under `plan/evidence_registry_multi_materialization_refactor/`
 
 If you only want successful CoT rows downstream, filter `problems_with_cot.jsonl` to rows that contain `procedural_cot`.
 

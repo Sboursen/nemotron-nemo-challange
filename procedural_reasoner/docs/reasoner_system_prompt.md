@@ -7,7 +7,7 @@ Current source-of-truth files:
 - `prompts/observations_prompt_template.md`
 - `prompts/candidates_prompt_template.md`
 - `prompts/deduction_prompt_template.md`
-- `prompts/compacting_prompt.md`
+- `prompts/grounded_rewrite_prompt.md`
 - `prompts/operator_definitions.md`
 
 ## Runtime Source Of Truth
@@ -17,30 +17,77 @@ The active runtime prompt surface is still defined by the files in `prompts/` pl
 - `validator.py`
 - `generator_v2.py`
 
-Those runtime files still reflect the live pre-refactor contract.
+Those runtime files reflect the live multi-materialization contract.
 
 ## Current Runtime Schema Summary
 
 ```json
 {
   "observations": {
-    "pattern_definitions": [{"pattern": "", "definition": ""}],
-    "current_trace_patterns": "",
-    "diff_patterns": "",
-    "cross_column_relationships": "",
-    "row_exceptions": "",
-    "current_operation_hypothesis": ""
+    "pattern_claims": [
+      {
+        "claim_id": "C1",
+        "evidence_refs": ["P1", "R1"],
+        "summary": "",
+        "matched_examples": [],
+        "excluded_examples": [],
+        "exception_analysis": "",
+        "implication_for_search": ""
+      }
+    ],
+    "operation_hypotheses": [
+      {
+        "hypothesis_id": "H1",
+        "name": "",
+        "family_tags": ["shift_left"],
+        "parameter_guess": [1],
+        "summary": "",
+        "evidence_refs": ["P1", "C1"],
+        "supported_rows": ["Row_0"],
+        "excluded_rows": ["Row_1"],
+        "matched_examples": [],
+        "excluded_examples": [],
+        "transformation_description": "",
+        "exception_analysis": "",
+        "implication_for_search": ""
+      }
+    ]
   },
   "candidates": [
     {
+      "candidate_id": "Step_1_Cand_1",
       "label": "",
       "expression": "",
-      "support": "strong",
-      "fit": ""
+      "summary": "",
+      "observation_refs": ["P1", "C1", "H1"],
+      "candidate_refs": ["CP1", "CR1"],
+      "matched_examples": [],
+      "excluded_examples": [],
+      "exception_analysis": "",
+      "implication_for_search": ""
     }
   ],
-  "deduction": "",
-  "chosen": ""
+  "deduction": {
+    "summary": "",
+    "matched_examples": [],
+    "excluded_examples": [],
+    "exception_analysis": "",
+    "implication_for_search": "",
+    "materialized_candidate_ids": ["Step_1_Cand_1"]
+  },
+  "rewrite": {
+    "target_problem": "",
+    "steps": [
+      {
+        "step_id": "Step_1",
+        "observations": "",
+        "candidate_evaluation": "",
+        "materialization_decision": ""
+      }
+    ],
+    "formula_assembly": "",
+    "final_answer": "\\boxed{...}"
+  }
 }
 ```
 
@@ -96,7 +143,7 @@ Representative planned target shape:
       {
         "hypothesis_id": "H1",
         "name": "right-shift-like behavior with zero fill",
-        "family_tags": ["shift", "right", "zero_fill"],
+        "family_tags": ["shift_right", "zero_fill", "partial_preservation"],
         "parameter_guess": [2],
         "evidence_refs": ["P1", "R1", "C1"],
         "supported_rows": [0, 1, 5, 7, 8],
@@ -177,12 +224,12 @@ Representative planned target shape:
 ## Contract Notes
 
 Current runtime notes:
-- the runtime uses 3 system-prompted reasoning phases plus a separate user-only compaction pass;
-- the compaction pass runs without the shared system prompt;
+- the runtime uses 3 system-prompted reasoning phases plus a separate user-only rewrite pass;
+- the rewrite pass runs without the shared system prompt;
 - observations stay candidate-blind;
 - candidate evaluation must preserve the exact shown `(label, expression)` pairs;
 - candidate comparison belongs only in deduction;
-- `chosen` is the exact preferred candidate expression;
+- deduction materializes the exact eligible candidate ids;
 - Later final calculation-only steps skip LLM reasoning unless the whole formula has exactly one narrated step;
 - fused runtime examples should use direct forms such as `NOT_SHL_7(IN)`;
 - active supported operators exclude `REV`, `ZERO`, and `ONES`.

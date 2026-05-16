@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import combinations
 from math import comb
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .step_state import VisibleColumnRecord
 
 from .dag import DagNode
 
@@ -32,7 +36,7 @@ class VisibleCandidate:
 
     label: str
     expression: str
-    values: list[str]
+    rows: list[str]
     operator: str
     amount: int | None
     is_on_formula: bool
@@ -97,18 +101,18 @@ class RankedVisibleCandidate:
     """A visible candidate plus its deterministic reranking diagnostics."""
 
     candidate: VisibleCandidate
-    features: VisibleCandidateFeatures
-    score_vector: tuple[int, ...]
     packed_score: int
+    support: ResidualMask
+    example_mask: int
+    out_mask: int
 
 
 @dataclass(frozen=True)
-class VisibleCandidateRanking:
-    """Preferred visible candidate, positive contrasts, and padded negatives."""
+class Phase06ShownCandidates:
+    """The set of candidates shown to the LLM in Phase 06."""
 
-    preferred: RankedVisibleCandidate
-    positives: tuple[RankedVisibleCandidate, ...]
-    negatives: tuple[VisibleCandidate, ...]
+    eligible: tuple[RankedVisibleCandidate, ...]
+    contrast: RankedVisibleCandidate | None
 
 
 @dataclass
@@ -119,7 +123,7 @@ class Candidate:
     operator: str
     amount: int | None
     label: str
-    values: list[str]
+    rows: list[str]
     support: ResidualMask
     is_on_formula: bool
 
@@ -136,11 +140,13 @@ class CandidateSet:
 def build_visible_source_values(
     *,
     in_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list["VisibleColumnRecord"],
 ) -> dict[str, list[str]]:
     """Return the currently visible trace sources used for candidate synthesis."""
     visible_source_values = {"IN": in_values}
-    visible_source_values.update(previous_steps)
+    visible_source_values.update(
+        {col.column_id: list(col.rows) for col in materialized_columns}
+    )
     return visible_source_values
 
 
@@ -323,7 +329,9 @@ def extract_visible_candidate_features_from_relation_evidence(
     primary = primary_relation.analysis
     secondary = tuple(
         (relation.target_column, relation.analysis)
-        for relation in sorted(secondary_relations, key=lambda relation: relation.target_column)
+        for relation in sorted(
+            secondary_relations, key=lambda relation: relation.target_column
+        )
     )
     return VisibleCandidateFeatures(
         primary=primary,
@@ -367,7 +375,7 @@ def build_visible_candidate_features(
     *,
     candidate_values: list[str],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list["VisibleColumnRecord"],
     example_count: int,
     min_rows: int = 2,
     min_bits: int = 3,
@@ -375,7 +383,7 @@ def build_visible_candidate_features(
     """Build scheduler features directly from candidate-visible values."""
     primary_diffs: list[str] = []
     secondary_diffs: dict[str, list[str]] = {
-        step_name: [] for step_name in previous_steps
+        col.column_id: [] for col in materialized_columns
     }
 
     for row_index in range(example_count):
@@ -387,8 +395,9 @@ def build_visible_candidate_features(
         if diff_out != "?":
             primary_diffs.append(diff_out)
 
-        for step_name, step_values in previous_steps.items():
-            step_value = step_values[row_index] if row_index < len(step_values) else "?"
+        for col in materialized_columns:
+            step_name = col.column_id
+            step_value = col.rows[row_index] if row_index < len(col.rows) else "?"
             diff_step = _xor_bits(candidate_value, step_value)
             if diff_step != "?":
                 secondary_diffs[step_name].append(diff_step)
@@ -500,7 +509,7 @@ def rank_visible_candidates(
     *,
     visible_candidates: list[VisibleCandidate],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list["VisibleColumnRecord"],
     example_count: int,
     candidate_evidence_bundles: dict[tuple[str, str], object] | None = None,
     min_rows: int = 2,
@@ -509,7 +518,7 @@ def rank_visible_candidates(
     """Rank the full visible ready set using Phase 2 visible evidence only."""
     bounds = build_visible_score_bounds(
         example_count=example_count,
-        secondary_count=len(previous_steps),
+        secondary_count=len(materialized_columns),
         min_rows=min_rows,
         min_bits=min_bits,
     )
@@ -524,21 +533,41 @@ def rank_visible_candidates(
             build_visible_candidate_features_from_evidence_bundle(evidence_bundle)
             if evidence_bundle is not None
             else build_visible_candidate_features(
-                candidate_values=visible_candidate.values,
+                candidate_values=visible_candidate.rows,
                 out_values=out_values,
-                previous_steps=previous_steps,
+                materialized_columns=materialized_columns,
                 example_count=example_count,
                 min_rows=min_rows,
                 min_bits=min_bits,
             )
         )
+        # Compute Phase 06 diagnostics
+        from .residuals import compute_residual
+
+        example_out = out_values[:-1]
+        c_examples = visible_candidate.rows[:-1]
+
+        # Support is computed against the target row
+        support = compute_residual(visible_candidate.rows[-1], out_values[-1])
+
+        # Bitmasks for match rows and out rows
+        example_mask = 0
+        for i, (c_v, o_v) in enumerate(zip(c_examples, example_out)):
+            if c_v == o_v:
+                example_mask |= 1 << i
+
+        out_mask = 0  # Not strictly defined in README but implied by field name
+        if visible_candidate.rows[-1] == out_values[-1]:
+            out_mask = 1
+
         score_vector = build_visible_score_vector(features)
         ranked.append(
             RankedVisibleCandidate(
                 candidate=visible_candidate,
-                features=features,
-                score_vector=score_vector,
                 packed_score=pack_visible_score_vector(score_vector, bounds),
+                support=support,
+                example_mask=example_mask,
+                out_mask=out_mask,
             )
         )
 
@@ -552,48 +581,80 @@ def rank_visible_candidates(
     return ranked
 
 
-def build_visible_candidate_ranking(
+def build_phase06_shown_candidates(
     *,
     visible_candidates: list[VisibleCandidate],
     visible_source_values: dict[str, list[str]],
     out_values: list[str],
-    previous_steps: dict[str, list[str]],
+    materialized_columns: list["VisibleColumnRecord"],
     example_count: int,
     candidate_evidence_bundles: dict[tuple[str, str], object] | None = None,
     min_rows: int = 2,
     min_bits: int = 3,
-    minimum_candidate_count: int = 3,
-) -> VisibleCandidateRanking:
-    """Rank visible candidates and pad with visible-source negatives if needed."""
-    ranked = rank_visible_candidates(
-        visible_candidates=visible_candidates,
+) -> Phase06ShownCandidates:
+    """Build the eligible set and an optional contrast candidate for Phase 06."""
+    # 1. Rank the on-formula (eligible) candidates
+    eligible_ranked = rank_visible_candidates(
+        visible_candidates=[c for c in visible_candidates if c.is_on_formula],
         out_values=out_values,
-        previous_steps=previous_steps,
+        materialized_columns=materialized_columns,
         example_count=example_count,
         candidate_evidence_bundles=candidate_evidence_bundles,
         min_rows=min_rows,
         min_bits=min_bits,
     )
-    if not ranked:
-        raise ValueError("visible_candidates must not be empty")
+    if not eligible_ranked:
+        raise ValueError("No eligible candidates found in frontier")
 
-    preferred = ranked[0]
-    positives = tuple(ranked[1:])
-    negatives_needed = max(0, minimum_candidate_count - len(ranked))
-    negatives: tuple[VisibleCandidate, ...] = ()
-    if negatives_needed:
-        excluded_expressions = {entry.candidate.expression for entry in ranked}
-        negative_vocab = build_negative_vocabulary(
-            visible_source_values=visible_source_values,
-            exclude_expressions=excluded_expressions,
-        )
-        negatives = tuple(negative_vocab[:negatives_needed])
+    eligible = tuple(eligible_ranked)
 
-    return VisibleCandidateRanking(
-        preferred=preferred,
-        positives=positives,
-        negatives=negatives,
+    final_raw_expressions = {
+        entry.candidate.raw_expression or entry.candidate.expression
+        for entry in eligible
+        if entry.candidate.rows[:example_count] == out_values[:example_count]
+    }
+
+    # 2. If final step, no contrast
+    if len(final_raw_expressions) == 1:
+        return Phase06ShownCandidates(eligible=eligible, contrast=None)
+
+    # 3. Identify the weakest eligible score for the contrast floor
+    eligible_floor = eligible[-1].packed_score
+
+    # 4. Build and rank the off-formula (negative) vocabulary
+    excluded_expressions = {c.candidate.expression for c in eligible}
+    negative_vocab = build_negative_vocabulary(
+        visible_source_values=visible_source_values,
+        exclude_expressions=excluded_expressions,
     )
+
+    if not negative_vocab:
+        # If no legal off-formula candidate exists, this is an invariant failure per plan
+        raise RuntimeError(
+            "No legal off-formula candidates available for contrast selection"
+        )
+
+    negative_ranked = rank_visible_candidates(
+        visible_candidates=negative_vocab,
+        out_values=out_values,
+        materialized_columns=materialized_columns,
+        example_count=example_count,
+        candidate_evidence_bundles=candidate_evidence_bundles,
+        min_rows=min_rows,
+        min_bits=min_bits,
+    )
+
+    # 5. Contrast selection: prefer highest-ranked off-formula strictly weaker than eligible_floor
+    contrast_candidates = [
+        c for c in negative_ranked if c.packed_score < eligible_floor
+    ]
+    if contrast_candidates:
+        contrast = contrast_candidates[0]
+    else:
+        # Fallback to the best overall off-formula if none are strictly weaker
+        contrast = negative_ranked[0]
+
+    return Phase06ShownCandidates(eligible=eligible, contrast=contrast)
 
 
 def _render_node_expression(
@@ -635,7 +696,7 @@ def _build_direct_visible_candidate(
     return VisibleCandidate(
         label=node.label,
         expression=expression,
-        values=values,
+        rows=values,
         operator=node.operator or node.label,
         amount=node.amount,
         is_on_formula=True,
@@ -661,7 +722,7 @@ def _build_fused_visible_candidate(
     return VisibleCandidate(
         label=label,
         expression=_build_fused_expression(child, child_expression),
-        values=values,
+        rows=values,
         operator=f"NOT_{child.operator}",
         amount=child.amount,
         is_on_formula=True,
@@ -703,13 +764,27 @@ def build_visible_frontier(
         if node_id in visible_expression_cache:
             return visible_expression_cache[node_id]
 
+        node = dag[node_id]
+        if node.operator == "NOT" and len(node.dependencies) == 1:
+            child = dag[node.dependencies[0]]
+            if child.operator in _FUSED_UNARY_NOT_OPERATORS:
+                child_raw_expression = _render_node_expression(
+                    dag, child.node_id, expression_cache
+                )
+                fused_raw_expression = _build_fused_expression(
+                    child, child_raw_expression
+                )
+                token = materialized_tokens.get(fused_raw_expression)
+                if token is not None:
+                    visible_expression_cache[node_id] = token
+                    return token
+
         raw_expression = _render_node_expression(dag, node_id, expression_cache)
         token = materialized_tokens.get(raw_expression)
         if token is not None:
             visible_expression_cache[node_id] = token
             return token
 
-        node = dag[node_id]
         if node.operator is None:
             visible_expression_cache[node_id] = node.label
             return node.label
@@ -780,7 +855,9 @@ def build_visible_frontier(
 
     for wrapper in fused_wrappers:
         child = dag[wrapper.dependencies[0]]
-        child_raw_expression = _render_node_expression(dag, child.node_id, expression_cache)
+        child_raw_expression = _render_node_expression(
+            dag, child.node_id, expression_cache
+        )
         fused_raw_expression = _build_fused_expression(child, child_raw_expression)
         if fused_raw_expression in materialized:
             continue
@@ -833,7 +910,7 @@ def build_negative_vocabulary(
                     VisibleCandidate(
                         label=label,
                         expression=expression,
-                        values=direct_values,
+                        rows=direct_values,
                         operator=op,
                         amount=amount,
                         is_on_formula=False,
@@ -864,7 +941,7 @@ def build_negative_vocabulary(
                 VisibleCandidate(
                     label=fused_label,
                     expression=fused_expression,
-                    values=fused_values,
+                    rows=fused_values,
                     operator=f"NOT_{op}",
                     amount=amount,
                     is_on_formula=False,
@@ -956,7 +1033,7 @@ def generate_negatives(
                     operator=op,
                     amount=amount,
                     label=label,
-                    values=values,
+                    rows=values,
                     support=ResidualMask.unknown(),
                     is_on_formula=False,
                 ),
