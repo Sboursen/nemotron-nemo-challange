@@ -1,34 +1,21 @@
-"""Step rule set — single owner of step legality.
-
-Implements the frozen v1 step rule set from companion_spec.md:
-- Step_1 is unary-only
-- Step_2+ is composition-only
-- Unary search never reopens after Step_1
-- Step_2+ must not generate unary wrappers over composite expressions
-"""
+"""Step rule owner for legality and normalization."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
 
-# Frozen Step-1 unary vocabulary
-UNARY_OPERATORS = frozenset({"SHL", "SHR", "ROTL", "NOT"})
+from .expressions import normalize_expression, parse_expression, parse_operator_token
+
+UNARY_OPERATORS = frozenset({"NOT", "SHL", "SHR", "ROTL"})
 FUSED_NEGATED_UNARY_PREFIXES = frozenset({"NOT_SHL", "NOT_SHR", "NOT_ROTL"})
-
-# Frozen Step-2+ composition vocabulary
 COMPOSITION_OPERATORS = frozenset({"XOR", "AND", "OR", "MAJ", "CHOICE"})
-
-# ROTR normalization: ROTR_k → ROTL_{8-k}
-# ROTR is never a primary public family.
 
 StepKind = Literal["unary", "composition"]
 
 
 @dataclass(frozen=True)
 class StepIdentity:
-    """Identifies a step in the solving pipeline."""
-
     step_number: int
 
     @property
@@ -49,80 +36,72 @@ class StepIdentity:
 
 
 def parse_step_id(step_id: str) -> StepIdentity:
-    """Parse 'Step_n' into a StepIdentity."""
     if not step_id.startswith("Step_"):
         raise ValueError(f"Invalid step_id format: {step_id}")
     try:
-        n = int(step_id[5:])
+        step_number = int(step_id[5:])
     except ValueError as exc:
         raise ValueError(f"Invalid step number in {step_id}") from exc
-    if n < 1:
-        raise ValueError(f"Step number must be >= 1, got {n}")
-    return StepIdentity(step_number=n)
+    if step_number < 1:
+        raise ValueError(f"Step number must be >= 1, got {step_number}")
+    return StepIdentity(step_number=step_number)
 
 
 def is_legal_unary_operator(op: str) -> bool:
-    """Check if an operator is a legal Step-1 unary operator."""
-    base = op.split("_", 1)[0]
-    return base in UNARY_OPERATORS
+    try:
+        parsed = parse_operator_token(op) if "(" not in op else parse_expression(op)
+    except ValueError:
+        return False
+    return parsed.base_operator in UNARY_OPERATORS
 
 
 def is_legal_composition_operator(op: str) -> bool:
-    """Check if an operator is a legal Step-2+ composition operator."""
-    return op in COMPOSITION_OPERATORS
+    try:
+        parsed = parse_operator_token(op) if "(" not in op else parse_expression(op)
+    except ValueError:
+        return False
+    return parsed.base_operator in COMPOSITION_OPERATORS
 
 
 def is_legal_operator_for_step(op: str, step: StepIdentity) -> bool:
-    """Check if an operator is legal for a given step."""
+    try:
+        parsed = parse_operator_token(op) if "(" not in op else parse_expression(op)
+    except ValueError:
+        return False
     if step.is_unary:
-        return is_legal_unary_operator(op)
-    return is_legal_composition_operator(op)
+        return parsed.base_operator in UNARY_OPERATORS
+    return parsed.base_operator in COMPOSITION_OPERATORS
 
 
 def normalize_rotr(operator: str, amount: int) -> tuple[str, int]:
-    """Normalize ROTR_k → ROTL_{8-k}.
-
-    Returns (normalized_operator, normalized_amount).
-    """
     if operator == "ROTR":
         return "ROTL", (8 - amount) % 8
     return operator, amount
 
 
 def get_step_kind(step_id: str) -> StepKind:
-    """Get the step kind for a step_id string."""
     return parse_step_id(step_id).step_kind
 
 
-def validate_expression_for_step(
-    expression: str,
-    step: StepIdentity,
-) -> list[str]:
-    """Validate that an expression is legal for a step.
-
-    Returns a list of error messages (empty if valid).
-    """
+def validate_expression_for_step(expression: str, step: StepIdentity) -> list[str]:
     errors: list[str] = []
-
-    # Extract the outer operator from the expression
-    paren_idx = expression.find("(")
-    if paren_idx == -1:
-        errors.append(f"Expression '{expression}' has no operator call")
-        return errors
-
-    op_full = expression[:paren_idx]
-    base_op = op_full.split("_", 1)[0]
-
-    if step.is_unary:
-        if base_op not in UNARY_OPERATORS:
-            errors.append(
-                f"Step_1 requires unary operator, got '{base_op}' in '{expression}'"
-            )
-    else:
-        if base_op not in COMPOSITION_OPERATORS:
-            errors.append(
-                f"Step_{step.step_number} requires composition operator, "
-                f"got '{base_op}' in '{expression}'"
-            )
-
+    try:
+        normalized = normalize_expression(expression)
+        parsed = parse_expression(normalized)
+    except ValueError as exc:
+        return [str(exc)]
+    if step.is_unary and parsed.base_operator not in UNARY_OPERATORS:
+        errors.append(
+            f"Step_1 requires unary operator, got '{parsed.base_operator}' in '{expression}'"
+        )
+    if step.is_composition and parsed.base_operator not in COMPOSITION_OPERATORS:
+        errors.append(
+            f"Step_{step.step_number} requires composition operator, got '{parsed.base_operator}' in '{expression}'"
+        )
+    if step.is_composition and any("(" in arg for arg in parsed.arguments):
+        errors.append(
+            f"Step_{step.step_number} must not wrap composite expressions inside unary growth: '{expression}'"
+        )
+    if expression.strip() != normalized:
+        errors.append(f"Expression must be canonical: expected '{normalized}'")
     return errors

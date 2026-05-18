@@ -1,60 +1,24 @@
-"""AmbiguitySlot and DominanceComparator — shared private comparison objects.
-
-An ambiguity slot represents a position in the shown set where two or more
-candidates compete without a clear winner. The DominanceComparator determines
-if one candidate strictly dominates another.
-"""
+"""Deterministic ambiguity and dominance helpers."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class AmbiguitySlot:
-    """A position in the shown set where multiple candidates compete."""
-
-    slot_index: int
-    candidate_ids: list[str]
-    common_matched_rows: list[str]
-    distinguishing_rows: list[str]
-
 
 class DominanceComparator:
-    """Determines if one candidate strictly dominates another.
-
-    Candidate A dominates Candidate B if:
-    1. A's matched rows are a strict superset of B's matched rows, OR
-    2. A matches all of B's rows and also has fewer excluded rows
-    """
-
-    @staticmethod
-    def dominates(
-        a_matched: set[str],
-        a_excluded: set[str],
-        b_matched: set[str],
-        b_excluded: set[str],
-    ) -> bool:
-        """Check if candidate A strictly dominates candidate B."""
-        if a_matched > b_matched:
-            return True
-        if a_matched >= b_matched and a_excluded < b_excluded:
-            return True
-        return False
-
     @staticmethod
     def is_non_dominated(
-        candidate_matched: set[str],
-        candidate_excluded: set[str],
-        all_others: list[tuple[set[str], set[str]]],
+        matched_rows: set[str],
+        excluded_rows: set[str],
+        visible_trace_value: tuple[str, ...],
+        others: list[tuple[set[str], set[str], tuple[str, ...]]],
     ) -> bool:
-        """Check if a candidate is not dominated by any other."""
-        for other_matched, other_excluded in all_others:
-            if DominanceComparator.dominates(
-                other_matched,
-                other_excluded,
-                candidate_matched,
-                candidate_excluded,
-            ):
-                return False
+        for other_matched, other_excluded, other_trace in others:
+            if other_matched >= matched_rows and other_excluded <= excluded_rows:
+                trace_not_weaker = other_trace == visible_trace_value or (
+                    len(other_matched) > len(matched_rows)
+                    and len(other_excluded) <= len(excluded_rows)
+                )
+                if (
+                    other_matched > matched_rows or other_excluded < excluded_rows
+                ) and trace_not_weaker:
+                    return False
         return True

@@ -27,7 +27,7 @@ Public artifacts include:
 - `C*` grouped claims,
 - `H*` grouped hypotheses,
 - `S*` candidate seeds,
-- public candidate evaluation records,
+- public candidate evaluation records, including `candidate_pattern_records` and `candidate_relation_records` when retained,
 - public deduction and grounding records.
 
 Private artifacts are solver-generated heuristics, scores, probes, compact comparisons, and hidden analyses used only to discover, rank, or validate public artifacts.
@@ -211,6 +211,32 @@ Job:
 - perform narrative polishing only,
 - never change phase decisions,
 - be toggleable without changing earlier phase behavior.
+
+Default runtime policy:
+
+- rewrite defaults to enabled,
+- enabled rewrite targets final markdown through a compatible Ollama-style client,
+- enabled rewrite without a client may fail or skip only through explicit caller policy.
+
+### 8. Artifact-Writing Runner
+
+Input:
+
+- problem-level run request,
+- `StepInput` sequence,
+- rewrite config and optional rewrite client.
+
+Output:
+
+- per-run artifacts under `procedural_cot_reasoner/.tmp/procedural-cot-reasoner/`,
+- run logs under `procedural_cot_reasoner/.tmp/logs/`.
+
+Job:
+
+- persist request metadata, per-step public phase outputs, grounded summaries, validation failures, and final markdown,
+- persist rewrite prompt and response artifacts when rewrite executes,
+- persist clear failure metadata when rewrite or later runner logic fails,
+- never write under the legacy `procedural_reasoner` artifact tree.
 
 ## Ownership And Immutability
 
@@ -630,6 +656,12 @@ This prevents the same heuristics from being reimplemented in multiple modules.
 
 Rewrite must consume grounded summaries only.
 
+Grounded-summary sufficiency audit outcome:
+
+- the current grounded DTOs are sufficient for editorial rewrite because they expose public evidence refs, hypothesis summaries, seed ids, candidate matched/excluded rows, candidate-local refs, decision basis, grounded materialization-group objects, materialized columns, optional `original_prompt`, final formula summary, target evaluation summary, and final answer,
+- no private-fit or private-policy fields need to be added to grounding for the current rewrite target,
+- if rewrite quality later depends on facts that are not already carried by those public grounded fields, grounding should be enriched before rewrite rather than teaching rewrite to invent missing structure.
+
 Rewrite must not consume:
 
 - private fit scores,
@@ -690,6 +722,7 @@ Scenario shapes:
 
 - Given rewrite disabled, when the pipeline runs, then grounding is still complete and no rewrite call is attempted.
 - Given rewrite enabled with a compatible client, when the pipeline runs, then rewrite consumes grounded summaries only.
+- Given rewrite enabled with `OllamaRewriteClient`, when the adapter runs, then it issues a real Ollama `/api/generate` request and returns markdown.
 
 ### End-to-end acceptance suite
 

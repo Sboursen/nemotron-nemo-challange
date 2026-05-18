@@ -1,109 +1,76 @@
-"""End-to-end pipeline test."""
+"""End-to-end pipeline behavior tests."""
 
 from __future__ import annotations
 
 from ..core.bit_ops import shl, xor_bits
 from ..pipeline import Pipeline, StepInput
+from ..rewrite.adapter import RewriteConfig
 
 
-class TestPipelineE2E:
-    """Smoke test: run a minimal Step-1 scenario through the full pipeline."""
-
-    def test_step1_shl2(self):
-        """SHL_2(IN) should be discovered and materialized."""
-        # Build truth table for SHL_2
-        in_values = [
-            "01010101",
-            "11001100",
-            "10101010",
-            "00110011",
-        ]
-        out_values = [shl(v, 2) for v in in_values]
-        # Add target row
-        target_in = "11110000"
-        target_out = "?"
-
-        all_in = in_values + [target_in]
-        all_out = out_values + [target_out]
-
-        # Provide raw pattern records for Step-1 unary analysis
-        pattern_records = [
+def test_minimal_step1_path_is_deterministic() -> None:
+    in_values = ["00000001", "00000010", "00000100"]
+    out_values = [shl(value, 1) for value in in_values]
+    step_input = StepInput(
+        step_id="Step_1",
+        columns={"IN": in_values + ["11110000"], "OUT": out_values + ["?"]},
+        example_count=3,
+        pattern_records=[
             {
                 "source_column": "IN",
                 "target_column": "OUT",
                 "transform_kind": "same",
-                "operation_hint": "left-by-2 slice movement",
-                "source_start": 0,
-                "target_start": None,
-                "width": None,
-                "supported_rows": (0, 1, 2, 3),
+                "operation_hint": "left-by-1 slice movement",
+                "supported_rows": (0, 1, 2),
                 "excluded_rows": (),
-            },
-        ]
+            }
+        ],
+    )
+    pipeline = Pipeline(validate=True, rewrite_config=RewriteConfig(enabled=False))
+    first = pipeline.run(
+        problem_id="step1",
+        target_input="11110000",
+        steps=[step_input],
+        final_formula="SHL_1",
+        target_value=shl("11110000", 1),
+        final_answer=shl("11110000", 1),
+    )
+    second = pipeline.run(
+        problem_id="step1",
+        target_input="11110000",
+        steps=[step_input],
+        final_formula="SHL_1",
+        target_value=shl("11110000", 1),
+        final_answer=shl("11110000", 1),
+    )
+    assert first.validation_errors == []
+    assert first.final_text == second.final_text
 
-        step_input = StepInput(
-            step_id="Step_1",
-            columns={"IN": all_in, "OUT": all_out},
-            example_count=4,
-            pattern_records=pattern_records,
-        )
 
-        pipeline = Pipeline(validate=True)
-        result = pipeline.run(
-            problem_id="test_shl2",
-            target_input=target_in,
-            steps=[step_input],
-            final_formula="SHL_2",
-            target_value=shl(target_in, 2),
-            final_answer=shl(target_in, 2),
-        )
-
-        # Should have one step result
-        assert len(result.step_results) == 1
-        step_result = result.step_results[0]
-
-        # Should have materialized at least one candidate
-        assert len(step_result.deduction.materialized_candidate_ids) >= 1
-
-        # Final text should not be empty
-        assert len(result.final_text) > 0
-
-        # Should have minimal or no validation errors
-        # (Some errors may appear due to simplified pattern records)
-        print(f"Validation errors: {result.validation_errors}")
-
-    def test_step2_xor(self):
-        """XOR(A, B) at Step-2 with two visible columns."""
-        # Build truth table for XOR
-        col_a = ["01010101", "11001100", "10101010", "00110011"]
-        col_b = ["11110000", "00001111", "10100101", "01011010"]
-        out_values = [xor_bits(a, b) for a, b in zip(col_a, col_b)]
-        target_out = "?"
-
-        all_a = col_a + ["11111111"]
-        all_b = col_b + ["00000000"]
-        all_out = out_values + [target_out]
-
-        step_input = StepInput(
-            step_id="Step_2",
-            columns={
-                "IN": all_a,
-                "OUT": all_out,
-                "Step_1_Cand_1": all_a,
-                "Step_1_Cand_2": all_b,
-            },
-            example_count=4,
-        )
-
-        pipeline = Pipeline(validate=True)
-        result = pipeline.run_step(step_input)
-
-        # Should produce observation output
-        assert result.observation.step_kind == "composition"
-
-        # Print diagnostics
-        print(f"Claims: {len(result.observation.pattern_claims)}")
-        print(f"Seeds: {len(result.observation.candidate_seeds)}")
-        print(f"Candidates: {len(result.candidate_output.candidates)}")
-        print(f"Materialized: {result.deduction.materialized_candidate_ids}")
-        print(f"Validation errors: {result.validation_errors}")
+def test_minimal_step2_path_and_rewrite_skip_policy() -> None:
+    col_a = ["01010101", "11001100", "10101010", "00110011"]
+    col_b = ["11110000", "00001111", "10100101", "01011010"]
+    out_values = [xor_bits(a, b) for a, b in zip(col_a, col_b)]
+    step_input = StepInput(
+        step_id="Step_2",
+        columns={
+            "IN": col_a + ["11111111"],
+            "OUT": out_values + ["?"],
+            "A": col_a + ["11111111"],
+            "B": col_b + ["00000000"],
+        },
+        example_count=4,
+    )
+    pipeline = Pipeline(
+        validate=True,
+        rewrite_config=RewriteConfig(enabled=True, missing_client_policy="skip"),
+    )
+    result = pipeline.run(
+        problem_id="step2",
+        target_input="11111111",
+        steps=[step_input],
+        final_formula="XOR(A,B)",
+        target_value=xor_bits("11111111", "00000000"),
+        final_answer=xor_bits("11111111", "00000000"),
+    )
+    assert result.final_text
+    assert result.step_results[0].observation.step_kind == "composition"

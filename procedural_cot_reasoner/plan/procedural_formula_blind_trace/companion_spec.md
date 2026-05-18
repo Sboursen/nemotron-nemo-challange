@@ -38,6 +38,24 @@ Public observation evidence must stay in the `P*` / `R*` namespace.
 
 There is no public `CE*` namespace.
 
+## Public Output Containers
+
+`ObservationOutput` is only contract-complete when it carries the emitted public evidence payloads directly:
+
+- `detector_records`
+- `relation_records`
+- `pattern_claims`
+- `operation_hypotheses`
+- `candidate_seeds`
+
+`CandidateOutput` is only contract-complete when it carries any retained candidate-local payloads directly:
+
+- `candidate_pattern_records`
+- `candidate_relation_records`
+- `candidates`
+
+`GroundedProblemSummary` may carry the optional `original_prompt`, but rewrite must still depend only on grounded public content.
+
 ## Frozen V1 Step Rule Set
 
 This section defines the active public v1 step rule set.

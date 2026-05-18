@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
-
-# Shared example shapes
 
 
 @dataclass(frozen=True)
@@ -41,8 +39,6 @@ class CandidateExcludedExample:
     target_value: str
     why_it_fails: str
 
-
-# Frozen enums
 
 ClaimKind = Literal["unary_transform", "interaction_pattern"]
 SeedKind = Literal["hypothesis_derived", "coverage"]
@@ -94,17 +90,13 @@ DetectorPatternType = Literal[
     "selector_split_pattern",
     "consensus_pattern",
 ]
-
-# Parameter hint
+RelationType = Literal["mechanism_sharpening", "branch_complement", "consensus"]
 
 
 @dataclass(frozen=True)
 class ParameterHint:
     kind: Literal["exact"]
     value: int
-
-
-# Observation output schema
 
 
 @dataclass(frozen=True)
@@ -155,18 +147,6 @@ class CandidateSeed:
 
 
 @dataclass(frozen=True)
-class ObservationOutput:
-    step_id: str
-    step_kind: StepKind
-    pattern_claims: list[PatternClaim]
-    operation_hypotheses: list[OperationHypothesis]
-    candidate_seeds: list[CandidateSeed]
-
-
-# Step-2+ detector records
-
-
-@dataclass(frozen=True)
 class DetectorRecord:
     pattern_id: str
     pattern_type: DetectorPatternType
@@ -187,7 +167,52 @@ class DetectorRecord:
     consensus_column_ids: list[str] | None = None
 
 
-# Candidate output schema
+@dataclass(frozen=True)
+class RelationRecord:
+    relation_id: str
+    relation_type: RelationType
+    source_column_ids: list[str]
+    target_column_id: str
+    supported_rows: list[str]
+    excluded_rows: list[str]
+    matched_examples: list[ObservationMatchedExample]
+    excluded_examples: list[ObservationExcludedExample]
+    relation_text: str
+    anchor_pattern_ids: list[str]
+    sharpening_note: str
+
+
+@dataclass(frozen=True)
+class ObservationOutput:
+    step_id: str
+    step_kind: StepKind
+    detector_records: list[DetectorRecord]
+    relation_records: list[RelationRecord]
+    pattern_claims: list[PatternClaim]
+    operation_hypotheses: list[OperationHypothesis]
+    candidate_seeds: list[CandidateSeed]
+
+
+@dataclass(frozen=True)
+class CandidatePatternRecord:
+    pattern_id: str
+    candidate_id: str
+    supported_rows: list[str]
+    excluded_rows: list[str]
+    matched_examples: list[CandidateMatchedExample]
+    excluded_examples: list[CandidateExcludedExample]
+    pattern_text: str
+
+
+@dataclass(frozen=True)
+class CandidateRelationRecord:
+    relation_id: str
+    candidate_id: str
+    supported_rows: list[str]
+    excluded_rows: list[str]
+    matched_examples: list[CandidateMatchedExample]
+    excluded_examples: list[CandidateExcludedExample]
+    relation_text: str
 
 
 @dataclass(frozen=True)
@@ -210,10 +235,9 @@ class CandidateRecord:
 @dataclass(frozen=True)
 class CandidateOutput:
     step_id: str
+    candidate_pattern_records: list[CandidatePatternRecord]
+    candidate_relation_records: list[CandidateRelationRecord]
     candidates: list[CandidateRecord]
-
-
-# Deduction output schema
 
 
 @dataclass(frozen=True)
@@ -256,13 +280,11 @@ class DeductionOutput:
     symbolic_justification: SymbolicJustification
 
 
-# Grounding output schema
-
-
 @dataclass(frozen=True)
 class GroundedObservation:
     claim_id: str
     claim_summary: str
+    evidence_refs: list[str]
     hypothesis_summaries: list[str]
     seed_ids: list[str]
 
@@ -272,7 +294,12 @@ class GroundedCandidateSummary:
     candidate_id: str
     label: str
     expression: str
+    observation_refs: list[str]
+    candidate_refs: list[str]
+    matched_rows: list[str]
+    excluded_rows: list[str]
     fit_summary: str
+    symbolic_relation: str
     decision: Decision
     decision_basis: DecisionBasis
 
@@ -281,7 +308,9 @@ class GroundedCandidateSummary:
 class GroundedDeductionSummary:
     materialized_ids: list[str]
     rejected_ids: list[str]
+    group_summaries: list[str]
     justification: str
+    groups: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -297,6 +326,7 @@ class GroundedStepSummary:
 class GroundedProblemSummary:
     problem_id: str
     target_input: str
+    original_prompt: str | None
     step_summaries: list[GroundedStepSummary]
     final_formula_summary: str
     target_evaluation_summary: str

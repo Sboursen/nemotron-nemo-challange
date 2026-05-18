@@ -13,12 +13,12 @@ from typing import Literal
 
 from ..contracts import ids
 from ..contracts.schemas import (
-    CandidateSeed,
     OperationHypothesis,
     ParameterHint,
     PatternClaim,
 )
 from ..core.step_rules import normalize_rotr
+from .analysis import SeedDraft
 
 MovementFamily = Literal[
     "leftward", "rightward", "no_movement", "constant", "invert_only"
@@ -161,19 +161,17 @@ def build_unary_claims_and_hypotheses(
     groups: dict[UnaryClusterKey, list[UnaryEvidence]],
     *,
     example_count: int,
-) -> tuple[list[PatternClaim], list[OperationHypothesis], list[CandidateSeed]]:
+) -> tuple[list[PatternClaim], list[OperationHypothesis], list[SeedDraft]]:
     """Build claims, hypotheses, and seeds from grouped unary evidence.
 
     Shift/rotation ambiguity → multiple hypotheses per claim.
     """
     claims: list[PatternClaim] = []
     hypotheses: list[OperationHypothesis] = []
-    seeds: list[CandidateSeed] = []
+    seeds: list[SeedDraft] = []
 
     claim_counter = 1
     hyp_counter = 1
-    seed_counter = 1
-
     for key, records in sorted(groups.items(), key=lambda kv: str(kv[0])):
         # Recompute grouped row sets
         all_supported = set()
@@ -252,20 +250,16 @@ def build_unary_claims_and_hypotheses(
             )
             hypotheses.append(hyp)
 
-            # Build concrete seed from hypothesis
-            seed_id = ids.make_seed_id(seed_counter)
-            seed_counter += 1
-
+            # Defer final public seed emission to the seed planner.
             source_cols = list(key.source_column_ids)
             expression = f"{operator}({','.join(source_cols)})"
 
-            seed = CandidateSeed(
-                seed_id=seed_id,
+            seed = SeedDraft(
                 seed_kind="hypothesis_derived",
                 inclusion_basis="mechanism",
                 hypothesis_refs=[hyp_id],
                 observation_refs=[claim_id, hyp_id] + claim.evidence_refs,
-                operator=operator.split("_")[0] if "_" in operator else operator,
+                operator=operator,
                 arity=1,
                 source_column_ids=source_cols,
                 expression=expression,

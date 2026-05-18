@@ -101,17 +101,18 @@ class Evaluator:
         if not valid_indices:
             result = ["?"] * batch_size
         else:
-            # Map lowered runtime_op back to uppercase operator for dispatch
-            op_upper = lowered.runtime_op.upper()
-            if op_upper == "CH":
-                op_upper = "CHOICE"
-
-            k = int(lowered.runtime_k) if lowered.runtime_k is not None else None
-
             valid_arg_values = [
                 [all_vals[j][i] for i in valid_indices] for j in range(len(all_vals))
             ]
-            valid_results = _execute_op(op_upper, k, valid_arg_values)
+            valid_results = valid_arg_values[0] if len(valid_arg_values) == 1 else None
+            if valid_results is None:
+                valid_results = []
+            current_values = valid_arg_values
+            for step_index, (runtime_op, amount) in enumerate(lowered.runtime_steps):
+                if step_index == 0:
+                    valid_results = _execute_op(runtime_op, amount, current_values)
+                else:
+                    valid_results = _execute_op(runtime_op, amount, [valid_results])
 
             result = []
             valid_ptr = 0

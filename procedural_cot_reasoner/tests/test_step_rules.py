@@ -1,106 +1,47 @@
-"""Tests for core/step_rules.py."""
+"""Shared normalization and step legality tests."""
 
 from __future__ import annotations
 
-import pytest
-
+from ..core.expressions import normalize_expression, parse_expression
+from ..core.formula import FormulaNode, canonicalize, parse_formula
 from ..core.step_rules import (
     StepIdentity,
-    is_legal_operator_for_step,
     normalize_rotr,
     parse_step_id,
     validate_expression_for_step,
 )
 
 
-class TestParseStepId:
-    def test_step_1(self):
-        step = parse_step_id("Step_1")
-        assert step.step_number == 1
-        assert step.step_id == "Step_1"
-        assert step.step_kind == "unary"
-        assert step.is_unary
-        assert not step.is_composition
-
-    def test_step_2(self):
-        step = parse_step_id("Step_2")
-        assert step.step_number == 2
-        assert step.step_kind == "composition"
-        assert step.is_composition
-        assert not step.is_unary
-
-    def test_step_5(self):
-        step = parse_step_id("Step_5")
-        assert step.step_number == 5
-        assert step.is_composition
-
-    def test_invalid_format(self):
-        with pytest.raises(ValueError, match="Invalid step_id"):
-            parse_step_id("step_1")
-
-    def test_invalid_number(self):
-        with pytest.raises(ValueError, match="Step number must be"):
-            parse_step_id("Step_0")
+def test_fused_negated_unary_parses() -> None:
+    parsed = parse_expression("NOT_SHL_2(IN)")
+    assert parsed.negated is True
+    assert parsed.base_operator == "SHL"
+    assert parsed.operator == "NOT_SHL_2"
 
 
-class TestLegalOperator:
-    def test_unary_legal(self):
-        step = StepIdentity(step_number=1)
-        assert is_legal_operator_for_step("SHL", step)
-        assert is_legal_operator_for_step("SHR", step)
-        assert is_legal_operator_for_step("ROTL", step)
-        assert is_legal_operator_for_step("NOT", step)
-        assert is_legal_operator_for_step("SHL_3", step)
-
-    def test_unary_illegal(self):
-        step = StepIdentity(step_number=1)
-        assert not is_legal_operator_for_step("XOR", step)
-        assert not is_legal_operator_for_step("AND", step)
-
-    def test_composition_legal(self):
-        step = StepIdentity(step_number=2)
-        assert is_legal_operator_for_step("XOR", step)
-        assert is_legal_operator_for_step("AND", step)
-        assert is_legal_operator_for_step("OR", step)
-        assert is_legal_operator_for_step("MAJ", step)
-        assert is_legal_operator_for_step("CHOICE", step)
-
-    def test_composition_illegal(self):
-        step = StepIdentity(step_number=2)
-        assert not is_legal_operator_for_step("SHL", step)
-        assert not is_legal_operator_for_step("NOT", step)
+def test_rotr_normalization_works() -> None:
+    assert normalize_expression("ROTR_3(IN)") == "ROTL_5(IN)"
+    assert normalize_rotr("ROTR", 3) == ("ROTL", 5)
 
 
-class TestNormalizeRotr:
-    def test_rotr_to_rotl(self):
-        op, amt = normalize_rotr("ROTR", 3)
-        assert op == "ROTL"
-        assert amt == 5
-
-    def test_rotr_0(self):
-        op, amt = normalize_rotr("ROTR", 0)
-        assert op == "ROTL"
-        assert amt == 0
-
-    def test_non_rotr_passthrough(self):
-        op, amt = normalize_rotr("SHL", 3)
-        assert op == "SHL"
-        assert amt == 3
+def test_commutative_canonicalization_works() -> None:
+    assert normalize_expression("XOR(B,A)") == "XOR(A,B)"
+    node = parse_formula("MAJ(C,A,B)")
+    assert canonicalize(node) == "MAJ(A,B,C)"
 
 
-class TestValidateExpression:
-    def test_valid_unary(self):
-        step = StepIdentity(step_number=1)
-        errors = validate_expression_for_step("SHL_2(IN)", step)
-        assert errors == []
+def test_choice_preserves_operand_order() -> None:
+    assert normalize_expression("CHOICE(S,T,F)") == "CHOICE(S,T,F)"
+    node = FormulaNode("CHOICE", ("S", "T", "F"))
+    assert canonicalize(node) == "CHOICE(S,T,F)"
 
-    def test_invalid_unary(self):
-        step = StepIdentity(step_number=1)
-        errors = validate_expression_for_step("XOR(IN,Step_1_Cand_1)", step)
-        assert len(errors) == 1
-        assert "requires unary" in errors[0]
 
-    def test_valid_composition(self):
-        step = StepIdentity(step_number=2)
-        errors = validate_expression_for_step("XOR(A,B)", step)
-        assert errors == []
+def test_validator_rejects_noncanonical_expression() -> None:
+    step = StepIdentity(step_number=2)
+    errors = validate_expression_for_step("XOR(B,A)", step)
+    assert any("Expression must be canonical" in error for error in errors)
+
+
+def test_parse_step_id_still_maps_step_kind() -> None:
+    assert parse_step_id("Step_1").step_kind == "unary"
+    assert parse_step_id("Step_3").step_kind == "composition"

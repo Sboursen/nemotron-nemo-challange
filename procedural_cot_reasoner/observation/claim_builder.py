@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from ..contracts import ids
 from ..contracts.schemas import (
-    CandidateSeed,
     DetectorRecord,
     OperationHypothesis,
     PatternClaim,
+    RelationRecord,
 )
+from .analysis import SeedDraft
 
 
 def _detector_signature(det: DetectorRecord) -> tuple:
@@ -128,13 +129,44 @@ def _find_complementary_pair(
     return pairs
 
 
+def _recompute_grouped_rows(
+    detectors: list[DetectorRecord],
+) -> tuple[list[str], list[str]]:
+    """Recompute grouped claim rows from branch applicability."""
+
+    all_rows = sorted(
+        {
+            *(row_id for detector in detectors for row_id in detector.supported_rows),
+            *(row_id for detector in detectors for row_id in detector.excluded_rows),
+        },
+        key=lambda row_id: int(row_id.split("_")[-1]),
+    )
+    supported_rows: list[str] = []
+    excluded_rows: list[str] = []
+    for row_id in all_rows:
+        support_votes = 0
+        exclusion_votes = 0
+        for detector in detectors:
+            if row_id in detector.supported_rows:
+                support_votes += 1
+            elif row_id in detector.excluded_rows:
+                exclusion_votes += 1
+
+        if support_votes and not exclusion_votes:
+            supported_rows.append(row_id)
+        elif exclusion_votes and not support_votes:
+            excluded_rows.append(row_id)
+
+    return supported_rows, excluded_rows
+
+
 def build_step2_claims(
     detectors: list[DetectorRecord],
     *,
+    relation_records: list[RelationRecord] | None = None,
     claim_start: int = 1,
     hyp_start: int = 1,
-    seed_start: int = 1,
-) -> tuple[list[PatternClaim], list[OperationHypothesis], list[CandidateSeed]]:
+) -> tuple[list[PatternClaim], list[OperationHypothesis], list[SeedDraft]]:
     """Build Step-2+ claims, hypotheses, and seeds from detector records.
 
     Construction priority per companion_spec:
@@ -145,12 +177,20 @@ def build_step2_claims(
     """
     claims: list[PatternClaim] = []
     hypotheses: list[OperationHypothesis] = []
-    seeds: list[CandidateSeed] = []
+    seeds: list[SeedDraft] = []
+    relation_records = relation_records or []
 
     claim_counter = claim_start
     hyp_counter = hyp_start
-    seed_counter = seed_start
     used_detector_ids: set[str] = set()
+
+    def related_relation_ids(source_column_ids: list[str]) -> list[str]:
+        source_set = set(source_column_ids)
+        return [
+            relation.relation_id
+            for relation in relation_records
+            if set(relation.source_column_ids).issubset(source_set)
+        ]
 
     # 1. Selector-split claims (CHOICE-like)
     for det in detectors:
@@ -165,7 +205,10 @@ def build_step2_claims(
             claim = PatternClaim(
                 claim_id=claim_id,
                 claim_kind="interaction_pattern",
-                evidence_refs=[det.pattern_id],
+                evidence_refs=[
+                    det.pattern_id,
+                    *related_relation_ids(det.source_column_ids),
+                ],
                 source_column_ids=det.source_column_ids,
                 target_column_id="OUT",
                 supported_rows=det.supported_rows,
@@ -190,7 +233,7 @@ def build_step2_claims(
                 primary_family="choice",
                 qualifiers=["selector_controlled"],
                 parameter_hint=None,
-                evidence_refs=[det.pattern_id],
+                evidence_refs=claim.evidence_refs,
                 supported_rows=det.supported_rows,
                 excluded_rows=det.excluded_rows,
                 matched_examples=[],
@@ -203,20 +246,17 @@ def build_step2_claims(
             )
             hypotheses.append(hyp)
 
-            sid = ids.make_seed_id(seed_counter)
-            seed_counter += 1
             src_cols = [
                 det.selector_column_id,
                 det.true_source_column_id,
                 det.false_source_column_id,
             ]
             seeds.append(
-                CandidateSeed(
-                    seed_id=sid,
+                SeedDraft(
                     seed_kind="hypothesis_derived",
                     inclusion_basis="mechanism",
                     hypothesis_refs=[hyp_id],
-                    observation_refs=[claim_id, hyp_id, det.pattern_id],
+                    observation_refs=[claim_id, hyp_id, *claim.evidence_refs],
                     operator="CHOICE",
                     arity=3,
                     source_column_ids=src_cols,
@@ -240,7 +280,10 @@ def build_step2_claims(
             claim = PatternClaim(
                 claim_id=claim_id,
                 claim_kind="interaction_pattern",
-                evidence_refs=[det.pattern_id],
+                evidence_refs=[
+                    det.pattern_id,
+                    *related_relation_ids(det.source_column_ids),
+                ],
                 source_column_ids=det.source_column_ids,
                 target_column_id="OUT",
                 supported_rows=det.supported_rows,
@@ -264,7 +307,7 @@ def build_step2_claims(
                 primary_family="maj",
                 qualifiers=["consensus_driven"],
                 parameter_hint=None,
-                evidence_refs=[det.pattern_id],
+                evidence_refs=claim.evidence_refs,
                 supported_rows=det.supported_rows,
                 excluded_rows=det.excluded_rows,
                 matched_examples=[],
@@ -274,15 +317,12 @@ def build_step2_claims(
             )
             hypotheses.append(hyp)
 
-            sid = ids.make_seed_id(seed_counter)
-            seed_counter += 1
             seeds.append(
-                CandidateSeed(
-                    seed_id=sid,
+                SeedDraft(
                     seed_kind="hypothesis_derived",
                     inclusion_basis="mechanism",
                     hypothesis_refs=[hyp_id],
-                    observation_refs=[claim_id, hyp_id, det.pattern_id],
+                    observation_refs=[claim_id, hyp_id, *claim.evidence_refs],
                     operator="MAJ",
                     arity=3,
                     source_column_ids=list(consensus_cols),
@@ -303,11 +343,7 @@ def build_step2_claims(
         claim_id = ids.make_claim_id(claim_counter)
         claim_counter += 1
 
-        # Merge supported/excluded rows
-        all_supported = set(det_a.supported_rows) | set(det_b.supported_rows)
-        all_excluded = (
-            set(det_a.excluded_rows) | set(det_b.excluded_rows)
-        ) - all_supported
+        supported_rows, excluded_rows = _recompute_grouped_rows([det_a, det_b])
 
         # Determine source columns
         src_cols_set = set(det_a.source_column_ids) | set(det_b.source_column_ids)
@@ -331,12 +367,17 @@ def build_step2_claims(
             claim_id=claim_id,
             claim_kind="interaction_pattern",
             evidence_refs=sorted(
-                {det_a.pattern_id, det_b.pattern_id}, key=ids.sort_ref_key
+                {
+                    det_a.pattern_id,
+                    det_b.pattern_id,
+                    *related_relation_ids(list(src_cols_set)),
+                },
+                key=ids.sort_ref_key,
             ),
             source_column_ids=src_cols,
             target_column_id="OUT",
-            supported_rows=sorted(all_supported),
-            excluded_rows=sorted(all_excluded),
+            supported_rows=supported_rows,
+            excluded_rows=excluded_rows,
             matched_examples=[],
             excluded_examples=[],
             claim_summary=(
@@ -376,16 +417,13 @@ def build_step2_claims(
         )
         hypotheses.append(hyp)
 
-        sid = ids.make_seed_id(seed_counter)
-        seed_counter += 1
         # For binary ops, use the src columns that are not the condition alone
         op_cols = sorted(src_cols_set)
         if len(op_cols) > 2 and family in ("xor", "and", "or"):
             op_cols = op_cols[:2]
 
         seeds.append(
-            CandidateSeed(
-                seed_id=sid,
+            SeedDraft(
                 seed_kind="hypothesis_derived",
                 inclusion_basis="mechanism",
                 hypothesis_refs=[hyp_id],
@@ -411,7 +449,10 @@ def build_step2_claims(
         claim = PatternClaim(
             claim_id=claim_id,
             claim_kind="interaction_pattern",
-            evidence_refs=[det.pattern_id],
+            evidence_refs=[
+                det.pattern_id,
+                *related_relation_ids(det.source_column_ids),
+            ],
             source_column_ids=det.source_column_ids,
             target_column_id="OUT",
             supported_rows=det.supported_rows,

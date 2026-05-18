@@ -1,10 +1,4 @@
-"""End-to-end pipeline orchestrator for the procedural formula-blind reasoner.
-
-Pipeline stages:
-  visible trace → observation → seed planning → ObservationOutput →
-  candidate planning → candidate evaluation → deduction →
-  grounding → optional rewrite
-"""
+"""End-to-end procedural CoT reasoner pipeline."""
 
 from __future__ import annotations
 
@@ -32,13 +26,11 @@ from .grounding.builder import (
 from .observation.analyzer import analyze_observation
 from .rewrite.adapter import RewriteAdapter, RewriteConfig
 from .seeds.coverage import CoverageRequirement
-from .seeds.planner import add_coverage_seeds
+from .seeds.planner import finalize_observation_output
 
 
 @dataclass
 class StepInput:
-    """Input data for a single pipeline step."""
-
     step_id: str
     columns: dict[str, list[str]]
     example_count: int
@@ -48,8 +40,6 @@ class StepInput:
 
 @dataclass
 class StepResult:
-    """Result of a single pipeline step."""
-
     observation: ObservationOutput
     candidate_output: CandidateOutput
     deduction: DeductionOutput
@@ -59,8 +49,6 @@ class StepResult:
 
 @dataclass
 class PipelineResult:
-    """Result of the full pipeline run."""
-
     step_results: list[StepResult]
     grounded_problem: GroundedProblemSummary
     final_text: str
@@ -68,8 +56,6 @@ class PipelineResult:
 
 
 class Pipeline:
-    """End-to-end procedural formula-blind reasoner pipeline."""
-
     def __init__(
         self,
         *,
@@ -83,69 +69,41 @@ class Pipeline:
         self.validate = validate
 
     def run_step(self, step_input: StepInput) -> StepResult:
-        """Run a single step of the pipeline."""
         errors: list[str] = []
-
-        # 1. Observation
-        observation = analyze_observation(
+        observation_analysis = analyze_observation(
             step_id=step_input.step_id,
             columns=step_input.columns,
             example_count=step_input.example_count,
             pattern_records=step_input.pattern_records,
         )
-
-        # 2. Seed planning (add coverage seeds if needed)
-        if step_input.coverage_requirements:
-            observation = add_coverage_seeds(
-                observation, step_input.coverage_requirements
-            )
-
-        # Validate observation
+        observation = finalize_observation_output(
+            observation_analysis,
+            requirements=step_input.coverage_requirements,
+        )
         if self.validate:
-            obs_errors = validate_observation(observation)
-            errors.extend(obs_errors)
-
-        # 3. Candidate planning
-        candidate_output, seed_map = plan_candidates(observation)
-
-        # 4. Candidate evaluation
-        candidate_output = evaluate_candidates(
-            candidate_output=candidate_output,
+            errors.extend(validate_observation(observation))
+        candidate_plans = plan_candidates(observation)
+        candidate_output, fit_assessments = evaluate_candidates(
+            candidate_plans=candidate_plans,
             observation=observation,
             columns=step_input.columns,
             example_count=step_input.example_count,
-            seed_map=seed_map,
         )
-
-        # Validate candidates
         if self.validate:
-            cand_errors = validate_candidates(candidate_output, observation)
-            errors.extend(cand_errors)
-
-        # 5. Deduction
-        deduction = plan_deduction(
-            candidate_output,
-            columns=step_input.columns,
-            example_count=step_input.example_count,
-        )
-
-        # Validate deduction
+            errors.extend(validate_candidates(candidate_output, observation))
+        deduction = plan_deduction(candidate_plans, candidate_output, fit_assessments)
         if self.validate:
-            ded_errors = validate_deduction(deduction, candidate_output)
-            errors.extend(ded_errors)
-
-        # 6. Grounding
-        grounded = build_grounded_step_summary(
+            errors.extend(validate_deduction(deduction, candidate_output, observation))
+        grounded_summary = build_grounded_step_summary(
             observation=observation,
             candidate_output=candidate_output,
             deduction=deduction,
         )
-
         return StepResult(
             observation=observation,
             candidate_output=candidate_output,
             deduction=deduction,
-            grounded_summary=grounded,
+            grounded_summary=grounded_summary,
             validation_errors=errors,
         )
 
@@ -158,29 +116,24 @@ class Pipeline:
         final_formula: str = "",
         target_value: str = "",
         final_answer: str = "",
+        original_prompt: str | None = None,
     ) -> PipelineResult:
-        """Run the full multi-step pipeline."""
         step_results: list[StepResult] = []
         all_errors: list[str] = []
-
         for step_input in steps:
-            result = self.run_step(step_input)
-            step_results.append(result)
-            all_errors.extend(result.validation_errors)
-
-        # Build grounded problem summary
+            step_result = self.run_step(step_input)
+            step_results.append(step_result)
+            all_errors.extend(step_result.validation_errors)
         grounded_problem = build_grounded_problem_summary(
             problem_id=problem_id,
             target_input=target_input,
-            step_summaries=[r.grounded_summary for r in step_results],
+            step_summaries=[result.grounded_summary for result in step_results],
             final_formula=final_formula,
             target_value=target_value,
             final_answer=final_answer,
+            original_prompt=original_prompt,
         )
-
-        # Rewrite
         final_text = self.rewrite_adapter.rewrite(grounded_problem)
-
         return PipelineResult(
             step_results=step_results,
             grounded_problem=grounded_problem,

@@ -1,289 +1,287 @@
-"""Validates ObservationOutput, CandidateOutput, and DeductionOutput.
-
-Checks frozen invariants from companion_spec.md:
-- ID namespace rules
-- Step legality via core.step_rules
-- Cross-schema invariants
-- Ref namespace restrictions
-- Shown-order preservation
-"""
+"""Validation for public observation, candidate, and deduction outputs."""
 
 from __future__ import annotations
 
-from ..core.step_rules import parse_step_id, is_legal_operator_for_step
+from ..core.expressions import parse_expression
+from ..core.step_rules import parse_step_id, validate_expression_for_step
 from . import ids
-from .schemas import (
-    CandidateOutput,
-    CandidateSeed,
-    DeductionOutput,
-    ObservationOutput,
-)
+from .schemas import CandidateOutput, DeductionOutput, ObservationOutput
 
 
-def validate_observation(output: ObservationOutput) -> list[str]:
-    """Validate an ObservationOutput against companion_spec invariants.
-
-    Returns a list of error strings (empty if valid).
-    """
+def _check_unique(values: list[str], label: str) -> list[str]:
+    seen: set[str] = set()
     errors: list[str] = []
-
-    # step_id format
-    if not ids.is_valid_step_id(output.step_id):
-        errors.append(f"Invalid step_id: {output.step_id}")
-        return errors
-
-    step = parse_step_id(output.step_id)
-
-    # step_kind must match step_id
-    expected_kind = step.step_kind
-    if output.step_kind != expected_kind:
-        errors.append(
-            f"step_kind '{output.step_kind}' does not match "
-            f"step_id '{output.step_id}' (expected '{expected_kind}')"
-        )
-
-    # Required sections
-    if output.pattern_claims is None:
-        errors.append("pattern_claims is required")
-    if output.operation_hypotheses is None:
-        errors.append("operation_hypotheses is required")
-    if output.candidate_seeds is None:
-        errors.append("candidate_seeds is required")
-
-    # Unique claim IDs
-    claim_ids = set()
-    for claim in output.pattern_claims:
-        if not ids.is_valid_claim_id(claim.claim_id):
-            errors.append(f"Invalid claim_id: {claim.claim_id}")
-        if claim.claim_id in claim_ids:
-            errors.append(f"Duplicate claim_id: {claim.claim_id}")
-        claim_ids.add(claim.claim_id)
-
-        # claim_kind validation
-        if claim.claim_kind not in ("unary_transform", "interaction_pattern"):
-            errors.append(f"Invalid claim_kind: {claim.claim_kind}")
-
-        # target_column_id must be OUT
-        if claim.target_column_id != "OUT":
-            errors.append(
-                f"Claim {claim.claim_id}: target_column_id must be 'OUT', "
-                f"got '{claim.target_column_id}'"
-            )
-
-        # evidence_refs must be P* or R*
-        for ref in claim.evidence_refs:
-            if not (ids.is_valid_pattern_id(ref) or ids.is_valid_relation_id(ref)):
-                errors.append(
-                    f"Claim {claim.claim_id}: invalid evidence_ref '{ref}' "
-                    f"(must be P* or R*)"
-                )
-
-    # Unique hypothesis IDs
-    hyp_ids = set()
-    for hyp in output.operation_hypotheses:
-        if not ids.is_valid_hypothesis_id(hyp.hypothesis_id):
-            errors.append(f"Invalid hypothesis_id: {hyp.hypothesis_id}")
-        if hyp.hypothesis_id in hyp_ids:
-            errors.append(f"Duplicate hypothesis_id: {hyp.hypothesis_id}")
-        hyp_ids.add(hyp.hypothesis_id)
-
-        # anchor_claim_id must exist
-        if hyp.anchor_claim_id not in claim_ids:
-            errors.append(
-                f"Hypothesis {hyp.hypothesis_id}: anchor_claim_id "
-                f"'{hyp.anchor_claim_id}' not found in claims"
-            )
-
-        # evidence_refs must be P* or R*
-        for ref in hyp.evidence_refs:
-            if not (ids.is_valid_pattern_id(ref) or ids.is_valid_relation_id(ref)):
-                errors.append(
-                    f"Hypothesis {hyp.hypothesis_id}: invalid evidence_ref "
-                    f"'{ref}' (must be P* or R*)"
-                )
-
-    # Seed validation
-    seed_ids = set()
-    for seed in output.candidate_seeds:
-        if not ids.is_valid_seed_id(seed.seed_id):
-            errors.append(f"Invalid seed_id: {seed.seed_id}")
-        if seed.seed_id in seed_ids:
-            errors.append(f"Duplicate seed_id: {seed.seed_id}")
-        seed_ids.add(seed.seed_id)
-
-        # seed_kind
-        if seed.seed_kind not in ("hypothesis_derived", "coverage"):
-            errors.append(f"Seed {seed.seed_id}: invalid seed_kind '{seed.seed_kind}'")
-
-        # hypothesis_derived must have hypothesis_refs
-        if seed.seed_kind == "hypothesis_derived" and not seed.hypothesis_refs:
-            errors.append(
-                f"Seed {seed.seed_id}: hypothesis_derived seed must have "
-                f"at least one hypothesis_ref"
-            )
-
-        # hypothesis_refs must reference valid hypotheses
-        for ref in seed.hypothesis_refs:
-            if ref not in hyp_ids:
-                errors.append(f"Seed {seed.seed_id}: hypothesis_ref '{ref}' not found")
-
-        # Step legality for expression operator
-        expr_errors = _validate_seed_expression(seed, step)
-        errors.extend(expr_errors)
-
+    for value in values:
+        if value in seen:
+            errors.append(f"Duplicate {label}: {value}")
+        seen.add(value)
     return errors
 
 
-def _validate_seed_expression(seed: CandidateSeed, step) -> list[str]:
-    """Validate seed expression operator against step rules."""
-    errors = []
-    if not is_legal_operator_for_step(seed.operator, step):
+def _validate_expression_operator_match(operator: str, expression: str) -> str | None:
+    try:
+        parsed = parse_expression(expression)
+    except ValueError:
+        return None
+    if operator != parsed.operator:
+        return f"operator/expression mismatch '{operator}' vs '{expression}'"
+    return None
+
+
+def validate_observation(output: ObservationOutput) -> list[str]:
+    errors: list[str] = []
+    if not ids.is_valid_step_id(output.step_id):
+        return [f"Invalid step_id: {output.step_id}"]
+    step = parse_step_id(output.step_id)
+    if output.step_kind != step.step_kind:
         errors.append(
-            f"Seed {seed.seed_id}: operator '{seed.operator}' is not legal "
-            f"for {step.step_id}"
+            f"step_kind '{output.step_kind}' does not match step_id '{output.step_id}'"
+        )
+
+    detector_ids = [record.pattern_id for record in output.detector_records]
+    relation_ids = [record.relation_id for record in output.relation_records]
+    claim_ids = [claim.claim_id for claim in output.pattern_claims]
+    hypothesis_ids = [hyp.hypothesis_id for hyp in output.operation_hypotheses]
+    seed_ids = [seed.seed_id for seed in output.candidate_seeds]
+    errors.extend(_check_unique(detector_ids, "pattern_id"))
+    errors.extend(_check_unique(relation_ids, "relation_id"))
+    errors.extend(_check_unique(claim_ids, "claim_id"))
+    errors.extend(_check_unique(hypothesis_ids, "hypothesis_id"))
+    errors.extend(_check_unique(seed_ids, "seed_id"))
+
+    public_evidence_ids = set(detector_ids) | set(relation_ids)
+    claim_set = set(claim_ids)
+    hyp_set = set(hypothesis_ids)
+
+    for claim in output.pattern_claims:
+        if claim.target_column_id != "OUT":
+            errors.append(f"Claim {claim.claim_id}: target_column_id must be 'OUT'")
+        for ref in claim.evidence_refs:
+            if ref not in public_evidence_ids:
+                errors.append(
+                    f"Claim {claim.claim_id}: unknown same-step evidence_ref '{ref}'"
+                )
+
+    for hyp in output.operation_hypotheses:
+        if hyp.anchor_claim_id not in claim_set:
+            errors.append(
+                f"Hypothesis {hyp.hypothesis_id}: anchor_claim_id '{hyp.anchor_claim_id}' not found"
+            )
+        for ref in hyp.evidence_refs:
+            if ref not in public_evidence_ids:
+                errors.append(
+                    f"Hypothesis {hyp.hypothesis_id}: unknown same-step evidence_ref '{ref}'"
+                )
+
+    for seed in output.candidate_seeds:
+        if seed.seed_kind == "hypothesis_derived" and not seed.hypothesis_refs:
+            errors.append(
+                f"Seed {seed.seed_id}: hypothesis_derived seed must have hypothesis_refs"
+            )
+        for ref in seed.hypothesis_refs:
+            if ref not in hyp_set:
+                errors.append(f"Seed {seed.seed_id}: hypothesis_ref '{ref}' not found")
+        for ref in seed.observation_refs:
+            if (
+                ref not in public_evidence_ids
+                and ref not in claim_set
+                and ref not in hyp_set
+            ):
+                errors.append(
+                    f"Seed {seed.seed_id}: unknown same-step observation_ref '{ref}'"
+                )
+        operator_error = _validate_expression_operator_match(
+            seed.operator, seed.expression
+        )
+        if operator_error is not None:
+            errors.append(f"Seed {seed.seed_id}: {operator_error}")
+        errors.extend(
+            f"Seed {seed.seed_id}: {message}"
+            for message in validate_expression_for_step(seed.expression, step)
         )
     return errors
 
 
 def validate_candidates(
-    output: CandidateOutput,
-    observation: ObservationOutput,
+    output: CandidateOutput, observation: ObservationOutput
 ) -> list[str]:
-    """Validate a CandidateOutput against companion_spec invariants."""
     errors: list[str] = []
-
-    # step_id must match
     if output.step_id != observation.step_id:
         errors.append(
-            f"CandidateOutput step_id '{output.step_id}' != "
-            f"ObservationOutput step_id '{observation.step_id}'"
+            f"CandidateOutput step_id '{output.step_id}' != ObservationOutput step_id '{observation.step_id}'"
         )
+    step = parse_step_id(observation.step_id)
+    valid_seed_ids = {seed.seed_id for seed in observation.candidate_seeds}
+    valid_observation_refs = {
+        *[claim.claim_id for claim in observation.pattern_claims],
+        *[hyp.hypothesis_id for hyp in observation.operation_hypotheses],
+        *[record.pattern_id for record in observation.detector_records],
+        *[record.relation_id for record in observation.relation_records],
+    }
+    valid_candidate_refs = {
+        *[record.pattern_id for record in output.candidate_pattern_records],
+        *[record.relation_id for record in output.candidate_relation_records],
+    }
+    candidate_ref_owners = {
+        **{
+            record.pattern_id: record.candidate_id
+            for record in output.candidate_pattern_records
+        },
+        **{
+            record.relation_id: record.candidate_id
+            for record in output.candidate_relation_records
+        },
+    }
 
-    # Collect valid seed and observation IDs
-    valid_seed_ids = {s.seed_id for s in observation.candidate_seeds}
-    valid_obs_ids = set()
-    for c in observation.pattern_claims:
-        valid_obs_ids.add(c.claim_id)
-    for h in observation.operation_hypotheses:
-        valid_obs_ids.add(h.hypothesis_id)
-    for c in observation.pattern_claims:
-        valid_obs_ids.update(c.evidence_refs)
-    for h in observation.operation_hypotheses:
-        valid_obs_ids.update(h.evidence_refs)
+    errors.extend(
+        _check_unique(
+            [record.pattern_id for record in output.candidate_pattern_records],
+            "candidate_pattern_id",
+        )
+    )
+    errors.extend(
+        _check_unique(
+            [record.relation_id for record in output.candidate_relation_records],
+            "candidate_relation_id",
+        )
+    )
 
-    # Validate each candidate
-    seen_ids = set()
-    for cand in output.candidates:
-        if not ids.is_valid_candidate_id(cand.candidate_id):
-            errors.append(f"Invalid candidate_id: {cand.candidate_id}")
-        if cand.candidate_id in seen_ids:
-            errors.append(f"Duplicate candidate_id: {cand.candidate_id}")
-        seen_ids.add(cand.candidate_id)
-
-        # seed_refs must be non-empty and valid
-        if not cand.seed_refs:
-            errors.append(f"Candidate {cand.candidate_id}: seed_refs must be non-empty")
-        for ref in cand.seed_refs:
+    seen_ids: set[str] = set()
+    for candidate in output.candidates:
+        if candidate.candidate_id in seen_ids:
+            errors.append(f"Duplicate candidate_id: {candidate.candidate_id}")
+        seen_ids.add(candidate.candidate_id)
+        if not candidate.seed_refs:
+            errors.append(
+                f"Candidate {candidate.candidate_id}: seed_refs must be non-empty"
+            )
+        for ref in candidate.seed_refs:
             if ref not in valid_seed_ids:
                 errors.append(
-                    f"Candidate {cand.candidate_id}: seed_ref '{ref}' "
-                    f"not found in observation seeds"
+                    f"Candidate {candidate.candidate_id}: seed_ref '{ref}' not found in observation seeds"
                 )
-
-        # observation_refs must be valid observation IDs
-        for ref in cand.observation_refs:
-            if not ids.is_valid_observation_ref(ref):
+        for ref in candidate.observation_refs:
+            if ref not in valid_observation_refs:
                 errors.append(
-                    f"Candidate {cand.candidate_id}: invalid observation_ref "
-                    f"'{ref}' (must be C*, H*, P*, or R*)"
+                    f"Candidate {candidate.candidate_id}: unknown same-step observation_ref '{ref}'"
                 )
-
-        # candidate_refs must be CP* or CR*
-        for ref in cand.candidate_refs:
-            if not ids.is_valid_candidate_ref(ref):
+        for ref in candidate.candidate_refs:
+            if ref not in valid_candidate_refs:
                 errors.append(
-                    f"Candidate {cand.candidate_id}: invalid candidate_ref "
-                    f"'{ref}' (must be CP* or CR*)"
+                    f"Candidate {candidate.candidate_id}: unknown same-step candidate_ref '{ref}'"
                 )
+            elif candidate_ref_owners[ref] != candidate.candidate_id:
+                errors.append(
+                    f"Candidate {candidate.candidate_id}: candidate_ref '{ref}' belongs to '{candidate_ref_owners[ref]}'"
+                )
+        errors.extend(
+            f"Candidate {candidate.candidate_id}: {message}"
+            for message in validate_expression_for_step(candidate.expression, step)
+        )
 
+    valid_candidate_ids = {candidate.candidate_id for candidate in output.candidates}
+    for record in output.candidate_pattern_records:
+        if record.candidate_id not in valid_candidate_ids:
+            errors.append(
+                f"Candidate pattern {record.pattern_id}: candidate_id '{record.candidate_id}' not found"
+            )
+    for record in output.candidate_relation_records:
+        if record.candidate_id not in valid_candidate_ids:
+            errors.append(
+                f"Candidate relation {record.relation_id}: candidate_id '{record.candidate_id}' not found"
+            )
     return errors
 
 
 def validate_deduction(
     output: DeductionOutput,
     candidate_output: CandidateOutput,
+    observation: ObservationOutput,
 ) -> list[str]:
-    """Validate a DeductionOutput against companion_spec invariants."""
     errors: list[str] = []
-
-    # step_id must match
     if output.step_id != candidate_output.step_id:
         errors.append(
-            f"DeductionOutput step_id '{output.step_id}' != "
-            f"CandidateOutput step_id '{candidate_output.step_id}'"
+            f"DeductionOutput step_id '{output.step_id}' != CandidateOutput step_id '{candidate_output.step_id}'"
         )
-
-    # Collect shown candidate IDs in order
-    shown_ids = [c.candidate_id for c in candidate_output.candidates]
+    shown_ids = [candidate.candidate_id for candidate in candidate_output.candidates]
     shown_set = set(shown_ids)
-
-    # Every shown candidate must appear in exactly one of materialized or rejected
-    mat_set = set(output.materialized_candidate_ids)
-    rej_set = set(output.rejected_candidate_ids)
-    all_decided = mat_set | rej_set
-
-    if mat_set & rej_set:
+    valid_observation_refs = {
+        *[claim.claim_id for claim in observation.pattern_claims],
+        *[hyp.hypothesis_id for hyp in observation.operation_hypotheses],
+        *[record.pattern_id for record in observation.detector_records],
+        *[record.relation_id for record in observation.relation_records],
+    }
+    valid_candidate_refs = {
+        *[record.pattern_id for record in candidate_output.candidate_pattern_records],
+        *[record.relation_id for record in candidate_output.candidate_relation_records],
+    }
+    materialized = set(output.materialized_candidate_ids)
+    rejected = set(output.rejected_candidate_ids)
+    if materialized & rejected:
         errors.append(
-            f"Candidates in both materialized and rejected: {mat_set & rej_set}"
+            f"Candidates in both materialized and rejected: {materialized & rejected}"
         )
-
-    for cid in shown_ids:
-        if cid not in all_decided:
-            errors.append(f"Shown candidate '{cid}' not in any decision list")
-
-    for cid in all_decided:
-        if cid not in shown_set:
-            errors.append(f"Decided candidate '{cid}' not in shown candidates")
-
-    # candidate_decisions must be in shown order
-    if len(output.candidate_decisions) != len(shown_ids):
-        errors.append(
-            f"candidate_decisions length {len(output.candidate_decisions)} "
-            f"!= shown candidates {len(shown_ids)}"
+    if materialized | rejected != shown_set:
+        missing = shown_set - (materialized | rejected)
+        extra = (materialized | rejected) - shown_set
+        if missing:
+            errors.append(f"Shown candidates missing decisions: {sorted(missing)}")
+        if extra:
+            errors.append(f"Unknown decided candidates: {sorted(extra)}")
+    if [decision.candidate_id for decision in output.candidate_decisions] != shown_ids:
+        errors.append("candidate_decisions must preserve shown candidate order")
+    if (
+        not output.symbolic_justification.observation_refs
+        and not output.symbolic_justification.candidate_refs
+    ):
+        errors.append("symbolic_justification must carry real lineage refs")
+    errors.extend(
+        _check_unique(
+            [decision.decision_id for decision in output.candidate_decisions],
+            "decision_id",
         )
-    else:
-        for i, dec in enumerate(output.candidate_decisions):
-            if dec.candidate_id != shown_ids[i]:
+    )
+    errors.extend(
+        _check_unique(
+            [group.group_id for group in output.materialization_groups],
+            "group_id",
+        )
+    )
+    for decision in output.candidate_decisions:
+        for ref in decision.observation_refs:
+            if ref not in valid_observation_refs:
                 errors.append(
-                    f"candidate_decisions[{i}].candidate_id = "
-                    f"'{dec.candidate_id}' but expected '{shown_ids[i]}' "
-                    f"(shown order)"
+                    f"Decision {decision.decision_id}: unknown same-step observation_ref '{ref}'"
                 )
-
-    # Decision IDs must be unique
-    dec_ids = set()
-    for dec in output.candidate_decisions:
-        if not ids.is_valid_decision_id(dec.decision_id):
-            errors.append(f"Invalid decision_id: {dec.decision_id}")
-        if dec.decision_id in dec_ids:
-            errors.append(f"Duplicate decision_id: {dec.decision_id}")
-        dec_ids.add(dec.decision_id)
-
-        # decision enum
-        if dec.decision not in ("materialize", "reject"):
-            errors.append(f"Invalid decision: {dec.decision}")
-
-    # Group IDs must be unique
-    group_ids = set()
+        for ref in decision.candidate_refs:
+            if ref not in valid_candidate_refs:
+                errors.append(
+                    f"Decision {decision.decision_id}: unknown same-step candidate_ref '{ref}'"
+                )
     for group in output.materialization_groups:
-        if not ids.is_valid_group_id(group.group_id):
-            errors.append(f"Invalid group_id: {group.group_id}")
-        if group.group_id in group_ids:
-            errors.append(f"Duplicate group_id: {group.group_id}")
-        group_ids.add(group.group_id)
-
-    # symbolic_justification required
-    if output.symbolic_justification is None:
-        errors.append("symbolic_justification is required")
-
+        for candidate_id in group.candidate_ids:
+            if candidate_id not in materialized:
+                errors.append(
+                    f"Materialization group {group.group_id} references non-materialized candidate '{candidate_id}'"
+                )
+        for ref in group.observation_refs:
+            if ref not in valid_observation_refs:
+                errors.append(
+                    f"Materialization group {group.group_id}: unknown same-step observation_ref '{ref}'"
+                )
+        for ref in group.candidate_refs:
+            if ref not in valid_candidate_refs:
+                errors.append(
+                    f"Materialization group {group.group_id}: unknown same-step candidate_ref '{ref}'"
+                )
+    for ref in output.symbolic_justification.observation_refs:
+        if ref not in valid_observation_refs:
+            errors.append(
+                f"symbolic_justification: unknown same-step observation_ref '{ref}'"
+            )
+    for ref in output.symbolic_justification.candidate_refs:
+        if ref not in valid_candidate_refs:
+            errors.append(
+                f"symbolic_justification: unknown same-step candidate_ref '{ref}'"
+            )
     return errors
