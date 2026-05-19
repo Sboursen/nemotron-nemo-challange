@@ -30,17 +30,11 @@ def test_minimal_step1_path_is_deterministic() -> None:
         problem_id="step1",
         target_input="11110000",
         steps=[step_input],
-        final_formula="SHL_1",
-        target_value=shl("11110000", 1),
-        final_answer=shl("11110000", 1),
     )
     second = pipeline.run(
         problem_id="step1",
         target_input="11110000",
         steps=[step_input],
-        final_formula="SHL_1",
-        target_value=shl("11110000", 1),
-        final_answer=shl("11110000", 1),
     )
     assert first.validation_errors == []
     assert first.final_text == second.final_text
@@ -55,8 +49,8 @@ def test_minimal_step2_path_and_rewrite_skip_policy() -> None:
         columns={
             "IN": col_a + ["11111111"],
             "OUT": out_values + ["?"],
-            "A": col_a + ["11111111"],
-            "B": col_b + ["00000000"],
+            "Col_1": col_a + ["11111111"],
+            "Col_2": col_b + ["00000000"],
         },
         example_count=4,
     )
@@ -68,9 +62,6 @@ def test_minimal_step2_path_and_rewrite_skip_policy() -> None:
         problem_id="step2",
         target_input="11111111",
         steps=[step_input],
-        final_formula="XOR(A,B)",
-        target_value=xor_bits("11111111", "00000000"),
-        final_answer=xor_bits("11111111", "00000000"),
     )
     assert result.final_text
     assert result.step_results[0].observation.step_kind == "composition"

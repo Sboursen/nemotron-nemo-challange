@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Union
 
-from .expressions import COMMUTATIVE_OPERATORS, parse_operator_token
+from .expressions import COMMUTATIVE_OPERATORS, OPERATOR_ARITY, parse_operator_token
 
 FormulaArg = Union["FormulaNode", str]
 
@@ -15,6 +15,7 @@ FormulaArg = Union["FormulaNode", str]
 class FormulaNode:
     operator: str
     arguments: tuple[FormulaArg, ...]
+    amount: int | None = None
 
 
 def _split_args(text: str) -> list[str]:
@@ -46,9 +47,18 @@ def _parse_atom(text: str) -> FormulaArg:
         return text
     if text[-1] != ")":
         raise ValueError(f"Malformed expression: '{text}'")
-    operator = parse_operator_token(text[:paren_idx]).operator
+    parsed_operator = parse_operator_token(text[:paren_idx])
     args = tuple(_parse_atom(arg) for arg in _split_args(text[paren_idx + 1 : -1]))
-    return FormulaNode(operator=operator, arguments=args)
+    expected_arity = OPERATOR_ARITY[parsed_operator.base_operator]
+    if len(args) != expected_arity:
+        raise ValueError(
+            f"Operator {parsed_operator.base_operator} expects {expected_arity} argument(s), got {len(args)}"
+        )
+    return FormulaNode(
+        operator=parsed_operator.base_operator,
+        arguments=args,
+        amount=parsed_operator.amount,
+    )
 
 
 def parse_formula(text: str) -> FormulaNode:
@@ -78,14 +88,13 @@ def canonicalize(node: FormulaNode) -> str:
             rendered_args.append(canonicalize(arg))
         else:
             rendered_args.append(str(arg).strip())
-    base_operator = (
-        node.operator.split("_", 2)[1]
-        if node.operator.startswith("NOT_")
-        else node.operator.split("_", 1)[0]
-    )
+    base_operator = node.operator
     if base_operator in COMMUTATIVE_OPERATORS:
         rendered_args = sorted(rendered_args)
-    return f"{node.operator}({','.join(rendered_args)})"
+    operator = (
+        f"{node.operator}_{node.amount}" if node.amount is not None else node.operator
+    )
+    return f"{operator}({','.join(rendered_args)})"
 
 
 def iter_nodes(node: FormulaNode) -> list[FormulaArg]:

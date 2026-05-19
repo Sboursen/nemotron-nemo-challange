@@ -83,6 +83,10 @@ Qualifier = Literal[
 ]
 StepKind = Literal["unary", "composition"]
 DetectorPatternType = Literal[
+    "same_slice_equality",
+    "shifted_slice_equality",
+    "inverted_shifted_slice_equality",
+    "constant_region",
     "conditional_follow_pattern",
     "conditional_invert_pattern",
     "conditional_force_zero_pattern",
@@ -91,6 +95,16 @@ DetectorPatternType = Literal[
     "consensus_pattern",
 ]
 RelationType = Literal["mechanism_sharpening", "branch_complement", "consensus"]
+
+
+@dataclass(frozen=True)
+class ObservationInputPublic:
+    step_id: str
+    columns: dict[str, list[str]]
+    example_count: int
+    row_ids: list[str] = field(default_factory=list)
+    public_probe_tasks: list[dict[str, object]] = field(default_factory=list)
+    pattern_records: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -144,6 +158,7 @@ class CandidateSeed:
     expression: str
     supported_rows: list[str]
     excluded_rows: list[str]
+    coverage_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,6 +180,8 @@ class DetectorRecord:
     true_source_column_id: str | None = None
     false_source_column_id: str | None = None
     consensus_column_ids: list[str] | None = None
+    source_range: dict[str, object] | None = None
+    target_range: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -191,6 +208,14 @@ class ObservationOutput:
     pattern_claims: list[PatternClaim]
     operation_hypotheses: list[OperationHypothesis]
     candidate_seeds: list[CandidateSeed]
+
+
+@dataclass(frozen=True)
+class CandidateInputPublic:
+    step_id: str
+    columns: dict[str, list[str]]
+    example_count: int
+    observation: ObservationOutput
 
 
 @dataclass(frozen=True)
@@ -230,6 +255,18 @@ class CandidateRecord:
     symbolic_relation: str
     fit_explanation: str
     materialization_value: str
+    near_rows_hamming_le_1: list[str] = field(default_factory=list)
+    near_rows_hamming_le_2: list[str] = field(default_factory=list)
+    total_matching_bits: int = 0
+    total_comparable_bits: int = 0
+    best_contiguous_equal_bit_block: int = 0
+    summed_contiguous_equal_bit_blocks: int = 0
+    stable_matching_slices: list[dict[str, object]] = field(default_factory=list)
+    candidate_xor_diff_rows: list[dict[str, str]] = field(default_factory=list)
+    residual_summary: dict[str, object] = field(default_factory=dict)
+    redundancy_summary: dict[str, object] = field(default_factory=dict)
+    complementarity_summary: dict[str, object] = field(default_factory=dict)
+    materialization_value_summary: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -238,6 +275,16 @@ class CandidateOutput:
     candidate_pattern_records: list[CandidatePatternRecord]
     candidate_relation_records: list[CandidateRelationRecord]
     candidates: list[CandidateRecord]
+
+
+@dataclass(frozen=True)
+class DeductionInputPublic:
+    step_id: str
+    columns: dict[str, list[str]]
+    observation: ObservationOutput
+    candidate_output: CandidateOutput
+    seed_lineage: dict[str, list[dict[str, object]]] = field(default_factory=dict)
+    materialization_policy: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -320,6 +367,11 @@ class GroundedStepSummary:
     candidate_summaries: list[GroundedCandidateSummary]
     deduction_summary: GroundedDeductionSummary
     materialized_columns: list[str]
+    materialized_column_bindings: list[dict[str, object]] = field(default_factory=list)
+    visible_columns: dict[str, list[str]] = field(default_factory=dict)
+    observation_output: dict[str, object] = field(default_factory=dict)
+    candidate_output: dict[str, object] = field(default_factory=dict)
+    deduction_output: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -331,3 +383,4 @@ class GroundedProblemSummary:
     final_formula_summary: str
     target_evaluation_summary: str
     final_answer: str
+    final_answer_path: dict[str, object] = field(default_factory=dict)

@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 from ..contracts.schemas import (
+    CandidateInputPublic,
     CandidateDecision,
     CandidateOutput,
     CandidateRecord,
     CandidateRelationRecord,
     CandidateSeed,
     DeductionOutput,
+    DeductionInputPublic,
+    DecisionBasis,
+    DetectorPatternType,
     DetectorRecord,
     MaterializationGroup,
+    ObservationInputPublic,
     ObservationOutput,
     OperationHypothesis,
     ParameterHint,
     PatternClaim,
     SymbolicJustification,
 )
+from ..core.bit_labels import bit_label, bit_range_label, slice_bits
 from ..contracts.validator import (
     validate_candidates,
     validate_deduction,
@@ -129,6 +137,68 @@ def test_observation_schema_requires_public_evidence_payloads() -> None:
     assert observation.relation_records == []
 
 
+def test_public_input_dtos_do_not_expose_private_fields() -> None:
+    observation = _minimal_observation()
+    candidates = _minimal_candidates()
+    observation_input = ObservationInputPublic(
+        step_id="Step_1",
+        columns={"IN": ["00000000", "11111111"], "OUT": ["11111111", "?"]},
+        example_count=1,
+    )
+    candidate_input = CandidateInputPublic(
+        step_id="Step_1",
+        columns=observation_input.columns,
+        example_count=observation_input.example_count,
+        observation=observation,
+    )
+    deduction_input = DeductionInputPublic(
+        step_id="Step_1",
+        columns=observation_input.columns,
+        observation=observation,
+        candidate_output=candidates,
+    )
+
+    private_names = {
+        "gold_answer",
+        "chosen_formula",
+        "on_formula",
+        "private_node_id",
+        "hidden_intermediate_target",
+    }
+    for dto in (observation_input, candidate_input, deduction_input):
+        assert private_names.isdisjoint(dto.__dataclass_fields__)
+
+
+def test_public_bit_label_convention() -> None:
+    assert bit_label(0) == "b7"
+    assert bit_label(7) == "b0"
+    assert bit_range_label(0, 4) == "b7..b4"
+    assert bit_range_label(4, 4) == "b3..b0"
+    assert slice_bits("10110011", 0, 4) == "1011"
+    assert slice_bits("10110011", 4, 4) == "0011"
+
+
+def test_decision_basis_v1_values_stay_frozen() -> None:
+    assert set(get_args(DecisionBasis)) == {
+        "strong_fit",
+        "distinct_intermediate",
+        "useful_ambiguity",
+        "row_failures",
+        "redundant",
+        "weaker_than_alternatives",
+    }
+    assert "sparse_coverage_fallback" not in get_args(DecisionBasis)
+
+
+def test_step1_slice_detector_types_are_public_schema_values() -> None:
+    assert {
+        "same_slice_equality",
+        "shifted_slice_equality",
+        "inverted_shifted_slice_equality",
+        "constant_region",
+    }.issubset(set(get_args(DetectorPatternType)))
+
+
 def test_validator_rejects_unknown_same_step_ref() -> None:
     observation = _minimal_observation()
     bad_seed = CandidateSeed(
@@ -189,6 +259,67 @@ def test_candidate_schema_requires_candidate_local_payloads() -> None:
     observation = _minimal_observation()
     candidates = _minimal_candidates()
     assert validate_candidates(candidates, observation) == []
+
+
+def test_validators_reject_non_public_expression_sources_with_columns() -> None:
+    observation = _minimal_observation()
+    bad_seed = CandidateSeed(
+        seed_id="S2",
+        seed_kind="hypothesis_derived",
+        inclusion_basis="mechanism",
+        hypothesis_refs=["H1"],
+        observation_refs=["C1", "H1", "P1"],
+        operator="SHL_2",
+        arity=1,
+        source_column_ids=["U1"],
+        expression="SHL_2(U1)",
+        supported_rows=[],
+        excluded_rows=[],
+    )
+    observation = ObservationOutput(
+        step_id=observation.step_id,
+        step_kind=observation.step_kind,
+        detector_records=observation.detector_records,
+        relation_records=observation.relation_records,
+        pattern_claims=observation.pattern_claims,
+        operation_hypotheses=observation.operation_hypotheses,
+        candidate_seeds=[bad_seed],
+    )
+
+    errors = validate_observation(
+        observation,
+        columns={"IN": ["00000000"], "OUT": ["11111111"]},
+    )
+    assert any("U1" in error for error in errors)
+
+    candidate_output = CandidateOutput(
+        step_id="Step_1",
+        candidate_pattern_records=[],
+        candidate_relation_records=[],
+        candidates=[
+            CandidateRecord(
+                candidate_id="Step_1_Cand_1",
+                label="Candidate 1",
+                expression="SHL_2(U1)",
+                seed_refs=["S2"],
+                observation_refs=["C1", "H1", "P1"],
+                candidate_refs=[],
+                matched_rows=[],
+                excluded_rows=["Row_0"],
+                matched_examples=[],
+                excluded_examples=[],
+                symbolic_relation="candidate behavior is compared against OUT",
+                fit_explanation="differs from OUT",
+                materialization_value="partial_fit",
+            )
+        ],
+    )
+    errors = validate_candidates(
+        candidate_output,
+        observation,
+        columns={"IN": ["00000000"], "OUT": ["11111111"]},
+    )
+    assert any("U1" in error for error in errors)
 
 
 def test_candidate_validator_rejects_candidate_local_record_for_unknown_candidate() -> (

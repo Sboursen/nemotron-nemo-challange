@@ -160,6 +160,71 @@ def _recompute_grouped_rows(
     return supported_rows, excluded_rows
 
 
+def _direct_binary_seed_columns(
+    family: str,
+    det_a: DetectorRecord,
+    det_b: DetectorRecord,
+) -> list[str] | None:
+    """Return direct public binary seed columns when detector direction permits it.
+
+    V1 does not synthesize unary wrappers such as NOT(condition) to force Boolean
+    duals into direct AND/OR/XOR seeds. Non-direct bundles still produce public
+    claims and hypotheses, but coverage fallback must carry any exact private
+    candidate that cannot be represented honestly by a direct public expression.
+    """
+
+    detectors = (det_a, det_b)
+    condition_columns = {det.condition_column_id for det in detectors}
+    if len(condition_columns) != 1:
+        return None
+    condition_column = next(iter(condition_columns))
+    if condition_column is None:
+        return None
+
+    reference_columns = {
+        det.reference_column_id for det in detectors if det.reference_column_id
+    }
+    if len(reference_columns) != 1:
+        return None
+    reference_column = next(iter(reference_columns))
+
+    by_type = {det.pattern_type: det for det in detectors}
+    if family == "xor":
+        follow = by_type.get("conditional_follow_pattern")
+        invert = by_type.get("conditional_invert_pattern")
+        if (
+            follow
+            and invert
+            and follow.condition_value == 0
+            and invert.condition_value == 1
+        ):
+            return [reference_column, condition_column]
+        return None
+    if family == "and":
+        force_zero = by_type.get("conditional_force_zero_pattern")
+        follow = by_type.get("conditional_follow_pattern")
+        if (
+            force_zero
+            and follow
+            and force_zero.condition_value == 0
+            and follow.condition_value == 1
+        ):
+            return [reference_column, condition_column]
+        return None
+    if family == "or":
+        follow = by_type.get("conditional_follow_pattern")
+        force_one = by_type.get("conditional_force_one_pattern")
+        if (
+            follow
+            and force_one
+            and follow.condition_value == 0
+            and force_one.condition_value == 1
+        ):
+            return [reference_column, condition_column]
+        return None
+    return None
+
+
 def build_step2_claims(
     detectors: list[DetectorRecord],
     *,
@@ -417,25 +482,22 @@ def build_step2_claims(
         )
         hypotheses.append(hyp)
 
-        # For binary ops, use the src columns that are not the condition alone
-        op_cols = sorted(src_cols_set)
-        if len(op_cols) > 2 and family in ("xor", "and", "or"):
-            op_cols = op_cols[:2]
-
-        seeds.append(
-            SeedDraft(
-                seed_kind="hypothesis_derived",
-                inclusion_basis="mechanism",
-                hypothesis_refs=[hyp_id],
-                observation_refs=[claim_id, hyp_id] + claim.evidence_refs,
-                operator=family.upper(),
-                arity=len(op_cols),
-                source_column_ids=op_cols,
-                expression=f"{family.upper()}({','.join(op_cols)})",
-                supported_rows=claim.supported_rows,
-                excluded_rows=claim.excluded_rows,
+        op_cols = _direct_binary_seed_columns(family, det_a, det_b)
+        if op_cols is not None:
+            seeds.append(
+                SeedDraft(
+                    seed_kind="hypothesis_derived",
+                    inclusion_basis="mechanism",
+                    hypothesis_refs=[hyp_id],
+                    observation_refs=[claim_id, hyp_id] + claim.evidence_refs,
+                    operator=family.upper(),
+                    arity=len(op_cols),
+                    source_column_ids=op_cols,
+                    expression=f"{family.upper()}({','.join(op_cols)})",
+                    supported_rows=claim.supported_rows,
+                    excluded_rows=claim.excluded_rows,
+                )
             )
-        )
 
     # 4. Leftover singleton detectors
     for det in detectors:

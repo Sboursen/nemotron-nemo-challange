@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Literal
 
 from .expressions import normalize_expression, parse_expression, parse_operator_token
@@ -12,6 +13,8 @@ FUSED_NEGATED_UNARY_PREFIXES = frozenset({"NOT_SHL", "NOT_SHR", "NOT_ROTL"})
 COMPOSITION_OPERATORS = frozenset({"XOR", "AND", "OR", "MAJ", "CHOICE"})
 
 StepKind = Literal["unary", "composition"]
+_PUBLIC_COLUMN_RE = re.compile(r"^Col_\d+$")
+_PUBLIC_DIFF_COLUMN_RE = re.compile(r"^Diff_Col_\d+_X_OUT$")
 
 
 @dataclass(frozen=True)
@@ -104,4 +107,51 @@ def validate_expression_for_step(expression: str, step: StepIdentity) -> list[st
         )
     if expression.strip() != normalized:
         errors.append(f"Expression must be canonical: expected '{normalized}'")
+    return errors
+
+
+def validate_expression_sources_for_step(
+    expression: str,
+    step: StepIdentity,
+    columns: dict[str, list[str]],
+    *,
+    allow_diff_sources: bool = False,
+) -> list[str]:
+    """Validate that flat expression args use only public sources for this step."""
+
+    try:
+        parsed = parse_expression(normalize_expression(expression))
+    except ValueError as exc:
+        return [str(exc)]
+
+    errors: list[str] = []
+    for source_id in parsed.arguments:
+        if "(" in source_id or ")" in source_id:
+            errors.append(
+                f"Expression source '{source_id}' must be a flat public column id"
+            )
+            continue
+        if source_id == "OUT":
+            errors.append(
+                "Expression source 'OUT' is a target column, not a public source"
+            )
+            continue
+        if _PUBLIC_DIFF_COLUMN_RE.fullmatch(source_id) and not allow_diff_sources:
+            errors.append(f"Expression source '{source_id}' is a diff column")
+            continue
+        if source_id not in columns:
+            errors.append(
+                f"Expression source '{source_id}' is not in the visible trace"
+            )
+            continue
+        if step.is_unary:
+            if source_id != "IN":
+                errors.append(
+                    f"Step_1 expression source '{source_id}' must be public IN"
+                )
+            continue
+        if not _PUBLIC_COLUMN_RE.fullmatch(source_id):
+            errors.append(
+                f"Step_{step.step_number} expression source '{source_id}' must be a visible Col_N column"
+            )
     return errors

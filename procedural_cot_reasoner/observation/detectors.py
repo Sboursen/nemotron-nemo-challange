@@ -14,7 +14,7 @@ Each detector analyzes visible truth-table behavior at the bit level.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, permutations
 
 from ..contracts import ids
 from ..contracts.schemas import DetectorRecord
@@ -403,7 +403,7 @@ def run_detectors(
     if len(src_cols) >= 3:
         for sel_name in src_cols:
             remaining = [c for c in src_cols if c != sel_name]
-            for true_name, false_name in combinations(remaining, 2):
+            for true_name, false_name in permutations(remaining, 2):
                 stats = _detect_selector_split(
                     selector_col=columns[sel_name],
                     true_source_col=columns[true_name],

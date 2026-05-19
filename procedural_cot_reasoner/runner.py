@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
 import traceback
 from typing import Any
 
-from .grounding.builder import build_grounded_problem_summary
-from .pipeline import Pipeline, PipelineResult, StepInput, StepResult
-from .rewrite.adapter import RewriteConfig
+from .grounding.builder import (
+    build_grounded_problem_summary,
+    build_grounded_step_summary,
+)
+from .grounding.final_answer import derive_public_final_answer_path
+from .pipeline import PipelineResult, StepInput, StepResult
+from .private_solver import PrivateSolver
+from .private_solver.solver import PrivateSolverResult
+from .rewrite.adapter import RewriteAdapter, RewriteConfig
+from .runtime.models import InvestigationProblem
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
@@ -47,11 +54,11 @@ class ArtifactWritingRunner:
             artifacts_root or DEFAULT_ARTIFACT_ROOT
         )
         self.logs_root = _validate_runtime_root(logs_root or DEFAULT_LOG_ROOT)
-        self.pipeline = Pipeline(
-            rewrite_config=rewrite_config,
-            rewrite_client=rewrite_client,
-            validate=validate,
+        self.rewrite_adapter = RewriteAdapter(
+            config=rewrite_config,
+            client=rewrite_client,
         )
+        self.private_solver = PrivateSolver(validate=validate)
 
     def run(
         self,
@@ -64,6 +71,7 @@ class ArtifactWritingRunner:
         final_answer: str = "",
         original_prompt: str | None = None,
         run_id: str | None = None,
+        _solver_result: PrivateSolverResult | None = None,
     ) -> RunnerResult:
         run_id = run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_name = (
@@ -89,9 +97,8 @@ class ArtifactWritingRunner:
                 "final_answer": final_answer,
                 "original_prompt": original_prompt,
                 "steps": steps,
-                "rewrite_config": self.pipeline.rewrite_adapter.config,
-                "rewrite_client_provided": self.pipeline.rewrite_adapter.client
-                is not None,
+                "rewrite_config": self.rewrite_adapter.config,
+                "rewrite_client_provided": self.rewrite_adapter.client is not None,
             },
         )
 
@@ -100,20 +107,32 @@ class ArtifactWritingRunner:
         grounded_problem = None
 
         try:
-            for step_input in steps:
-                step_result = self.pipeline.run_step(step_input)
-                step_results.append(step_result)
-                all_errors.extend(step_result.validation_errors)
+            solver_result = _solver_result or self.private_solver.solve_steps(steps)
+            self._write_private_diagnostics(paths.run_dir, solver_result)
+            step_results = self._ground_step_results(solver_result)
+            all_errors = solver_result.validation_errors
+            final_answer_path = derive_public_final_answer_path(
+                step_inputs=solver_result.step_inputs,
+                step_results=solver_result.step_results,
+            )
+            for step_input, step_result in zip(
+                solver_result.step_inputs, step_results, strict=True
+            ):
                 self._write_step_artifacts(paths.run_dir, step_input, step_result)
 
             grounded_problem = build_grounded_problem_summary(
                 problem_id=problem_id,
                 target_input=target_input,
-                step_summaries=[result.grounded_summary for result in step_results],
+                step_summaries=[
+                    result.grounded_summary
+                    for result in step_results
+                    if result.grounded_summary is not None
+                ],
                 final_formula=final_formula,
                 target_value=target_value,
                 final_answer=final_answer,
                 original_prompt=original_prompt,
+                final_answer_path=final_answer_path,
             )
             _write_json(
                 paths.run_dir / "grounded_problem_summary.json", grounded_problem
@@ -122,7 +141,7 @@ class ArtifactWritingRunner:
                 paths.run_dir / "validation_errors.json", {"errors": all_errors}
             )
 
-            rewrite_result = self.pipeline.rewrite_adapter.rewrite_with_artifacts(
+            rewrite_result = self.rewrite_adapter.rewrite_with_artifacts(
                 grounded_problem
             )
             rewrite_dir = paths.run_dir / "rewrite"
@@ -131,8 +150,8 @@ class ArtifactWritingRunner:
                 rewrite_dir / "rewrite_status.json",
                 {
                     "mode": rewrite_result.mode,
-                    "enabled": self.pipeline.rewrite_adapter.config.enabled,
-                    "missing_client_policy": self.pipeline.rewrite_adapter.config.missing_client_policy,
+                    "enabled": self.rewrite_adapter.config.enabled,
+                    "missing_client_policy": self.rewrite_adapter.config.missing_client_policy,
                 },
             )
             if rewrite_result.prompt is not None:
@@ -217,6 +236,25 @@ class ArtifactWritingRunner:
             )
             raise
 
+    def run_problem(
+        self,
+        problem: InvestigationProblem,
+        *,
+        run_id: str | None = None,
+    ) -> RunnerResult:
+        solver_result = self.private_solver.solve(problem)
+        return self.run(
+            problem_id=problem.id,
+            target_input=problem.target,
+            steps=solver_result.step_inputs,
+            final_formula="",
+            target_value="",
+            final_answer="",
+            original_prompt=problem.original_prompt,
+            run_id=run_id,
+            _solver_result=solver_result,
+        )
+
     def _write_step_artifacts(
         self,
         run_dir: Path,
@@ -236,6 +274,42 @@ class ArtifactWritingRunner:
             step_dir / "validation_errors.json",
             {"errors": step_result.validation_errors},
         )
+
+    def _write_private_diagnostics(
+        self,
+        run_dir: Path,
+        solver_result: PrivateSolverResult,
+    ) -> None:
+        private_dir = run_dir / "private"
+        private_dir.mkdir(exist_ok=True)
+        _write_json(
+            private_dir / "solver_diagnostics.json",
+            solver_result.private_diagnostics,
+        )
+
+    def _ground_step_results(
+        self,
+        solver_result: PrivateSolverResult,
+    ) -> list[StepResult]:
+        grounded_results: list[StepResult] = []
+        for step_input, step_result in zip(
+            solver_result.step_inputs,
+            solver_result.step_results,
+            strict=True,
+        ):
+            grounded_results.append(
+                replace(
+                    step_result,
+                    grounded_summary=build_grounded_step_summary(
+                        observation=step_result.observation,
+                        candidate_output=step_result.candidate_output,
+                        deduction=step_result.deduction,
+                        visible_columns=step_input.columns,
+                        materialized_column_bindings=step_result.materialized_column_bindings,
+                    ),
+                )
+            )
+        return grounded_results
 
     def _write_log(self, log_file: Path, lines: list[str]) -> None:
         log_file.write_text("\n".join(lines) + "\n")

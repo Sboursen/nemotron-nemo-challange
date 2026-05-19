@@ -9,6 +9,7 @@ from ..core.step_rules import (
     normalize_rotr,
     parse_step_id,
     validate_expression_for_step,
+    validate_expression_sources_for_step,
 )
 
 
@@ -45,3 +46,42 @@ def test_validator_rejects_noncanonical_expression() -> None:
 def test_parse_step_id_still_maps_step_kind() -> None:
     assert parse_step_id("Step_1").step_kind == "unary"
     assert parse_step_id("Step_3").step_kind == "composition"
+
+
+def test_expression_source_policy_rejects_private_and_target_sources() -> None:
+    columns = {
+        "IN": ["00000000"],
+        "OUT": ["11111111"],
+        "Col_1": ["10101010"],
+        "Diff_Col_1_X_OUT": ["01010101"],
+    }
+
+    assert (
+        validate_expression_sources_for_step(
+            "SHR_1(IN)",
+            StepIdentity(step_number=1),
+            columns,
+        )
+        == []
+    )
+    assert (
+        validate_expression_sources_for_step(
+            "XOR(Col_1,Col_1)",
+            StepIdentity(step_number=2),
+            columns,
+        )
+        == []
+    )
+    for expression in [
+        "SHR_1(U1)",
+        "XOR(Col_1,OUT)",
+        "XOR(Col_1,Diff_Col_1_X_OUT)",
+        "XOR(Col_1,Col_9)",
+        "XOR(Col_1,SHR_1(IN))",
+        "XOR(Col_1,IN)",
+    ]:
+        assert validate_expression_sources_for_step(
+            expression,
+            StepIdentity(step_number=2),
+            columns,
+        ), expression

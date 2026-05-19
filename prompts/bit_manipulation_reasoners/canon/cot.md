@@ -1,4 +1,4 @@
-<thinking>
+
 # [Examples]
 IN_0 = 0b10001110, OUT_0 = 0b10111101
 IN_1 = 0b11010111, OUT_1 = 0b01101010
@@ -158,6 +158,5 @@ Step_6 = XOR(Target_S1, Target_S3) # 0b01000110
 Target_Diff = AND(Step_5, Step_6) # 0b01000100
 
 Target_Result = XOR(Target_Diff, Target_Base) # 0b11010110
-</thinking>
 
 \boxed{11010110}

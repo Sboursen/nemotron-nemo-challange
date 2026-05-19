@@ -17,6 +17,7 @@ from ..contracts.schemas import (
     ParameterHint,
     PatternClaim,
 )
+from ..core.bit_ops import WIDTH
 from ..core.step_rules import normalize_rotr
 from .analysis import SeedDraft
 
@@ -43,6 +44,7 @@ class UnaryEvidence:
     movement_family: MovementFamily
     offset: int | None
     polarity: PolarityFamily
+    constant_value: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,14 @@ class UnaryClusterKey:
     movement_family: MovementFamily
     offset_bucket: int | None  # None = ambiguity bucket
     polarity: PolarityFamily
+
+
+@dataclass(frozen=True)
+class _UnaryInterpretation:
+    operator: str | None
+    primary_family: str
+    qualifier: str | None
+    parameter_value: int | None
 
 
 def classify_unary_evidence(
@@ -130,31 +140,124 @@ def group_unary_evidence(
 def _infer_operator_and_family(
     key: UnaryClusterKey,
     offset: int | None,
-) -> list[tuple[str, str, str | None]]:
+    records: list[UnaryEvidence],
+    groups: dict[UnaryClusterKey, list[UnaryEvidence]],
+) -> list[_UnaryInterpretation]:
     """Infer concrete (operator, primary_family, qualifier) tuples.
 
     Returns multiple when shift/rotation ambiguity exists.
     """
-    results: list[tuple[str, str, str | None]] = []
+    results: list[_UnaryInterpretation] = []
 
     if key.movement_family == "invert_only":
-        results.append(("NOT", "invert", None))
+        results.append(_UnaryInterpretation("NOT", "invert", None, None))
     elif key.movement_family == "constant":
-        results.append(("NOT", "constant", None))
+        results.extend(_constant_interpretations(records))
     elif key.movement_family == "leftward" and offset is not None:
-        # Shift-vs-rotation ambiguity
-        results.append((f"SHL_{offset}", "shift_left", None))
-        results.append((f"ROTL_{offset}", "rotate_left", "wraparound"))
+        results.append(
+            _UnaryInterpretation(f"SHL_{offset}", "shift_left", None, offset)
+        )
+        if _has_complementary_wraparound_evidence(key, groups):
+            results.append(
+                _UnaryInterpretation(
+                    f"ROTL_{offset}", "rotate_left", "wraparound", offset
+                )
+            )
     elif key.movement_family == "rightward" and offset is not None:
-        results.append((f"SHR_{offset}", "shift_right", None))
-        # ROTR normalizes to ROTL
-        norm_op, norm_amt = normalize_rotr("ROTR", offset)
-        results.append((f"{norm_op}_{norm_amt}", "rotate_left", "wraparound"))
+        results.append(
+            _UnaryInterpretation(f"SHR_{offset}", "shift_right", None, offset)
+        )
+        if _has_complementary_wraparound_evidence(key, groups):
+            norm_op, norm_amt = normalize_rotr("ROTR", offset)
+            results.append(
+                _UnaryInterpretation(
+                    f"{norm_op}_{norm_amt}", "rotate_left", "wraparound", offset
+                )
+            )
     elif key.movement_family == "no_movement":
         # Identity-like — could be ROTL_0 or similar
-        results.append(("ROTL_0", "rotate_left", "wraparound"))
+        results.append(_UnaryInterpretation("ROTL_0", "rotate_left", "wraparound", 0))
 
     return results
+
+
+def _constant_interpretations(
+    records: list[UnaryEvidence],
+) -> list[_UnaryInterpretation]:
+    """Convert stable target constants into public support hypotheses."""
+
+    results: list[_UnaryInterpretation] = []
+    seen: set[tuple[str | None, str, str | None, int | None]] = set()
+    for record in records:
+        if record.target_start is None or record.width is None or record.width <= 0:
+            continue
+        constant_value = record.constant_value
+        if constant_value is None or set(constant_value) not in ({"0"}, {"1"}):
+            continue
+        interpretation: _UnaryInterpretation
+        if record.target_start == 0:
+            interpretation = _constant_edge_interpretation(
+                direction="right", width=record.width, bit_value=constant_value[0]
+            )
+        elif record.target_start + record.width == WIDTH:
+            interpretation = _constant_edge_interpretation(
+                direction="left", width=record.width, bit_value=constant_value[0]
+            )
+        else:
+            interpretation = _UnaryInterpretation(None, "constant", None, None)
+        dedupe_key = (
+            interpretation.operator,
+            interpretation.primary_family,
+            interpretation.qualifier,
+            interpretation.parameter_value,
+        )
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        results.append(interpretation)
+    if not results:
+        results.append(_UnaryInterpretation(None, "constant", None, None))
+    return results
+
+
+def _constant_edge_interpretation(
+    *, direction: Literal["left", "right"], width: int, bit_value: str
+) -> _UnaryInterpretation:
+    if direction == "left":
+        operator = f"SHL_{width}" if bit_value == "0" else f"NOT_SHL_{width}"
+        primary_family = "shift_left"
+    else:
+        operator = f"SHR_{width}" if bit_value == "0" else f"NOT_SHR_{width}"
+        primary_family = "shift_right"
+    qualifier = "negated" if bit_value == "1" else None
+    return _UnaryInterpretation(operator, primary_family, qualifier, width)
+
+
+def _has_complementary_wraparound_evidence(
+    key: UnaryClusterKey,
+    groups: dict[UnaryClusterKey, list[UnaryEvidence]],
+) -> bool:
+    """Return true when another public slice supports the wraparound side."""
+
+    if key.offset_bucket is None or key.offset_bucket <= 0:
+        return False
+    if key.movement_family == "leftward":
+        complementary_family: MovementFamily = "rightward"
+    elif key.movement_family == "rightward":
+        complementary_family = "leftward"
+    else:
+        return False
+    complementary_offset = WIDTH - key.offset_bucket
+    if complementary_offset <= 0 or complementary_offset >= WIDTH:
+        return False
+    complementary_key = UnaryClusterKey(
+        source_column_ids=key.source_column_ids,
+        target_column_id=key.target_column_id,
+        movement_family=complementary_family,
+        offset_bucket=complementary_offset,
+        polarity=key.polarity,
+    )
+    return bool(groups.get(complementary_key))
 
 
 def build_unary_claims_and_hypotheses(
@@ -217,25 +320,43 @@ def build_unary_claims_and_hypotheses(
 
         # Build hypotheses — one per operator family interpretation
         offset_val = key.offset_bucket if key.offset_bucket is not None else None
-        interpretations = _infer_operator_and_family(key, offset_val)
+        interpretations = _infer_operator_and_family(key, offset_val, records, groups)
 
-        for operator, primary_family, qualifier in interpretations:
+        for interpretation in interpretations:
             hyp_id = ids.make_hypothesis_id(hyp_counter)
             hyp_counter += 1
+            public_operator = interpretation.operator
+            if (
+                public_operator is not None
+                and key.polarity == "negated"
+                and not public_operator.startswith("NOT_")
+                and interpretation.primary_family
+                in {
+                    "shift_left",
+                    "shift_right",
+                    "rotate_left",
+                }
+            ):
+                public_operator = f"NOT_{public_operator}"
 
-            qualifiers = [qualifier] if qualifier else []
+            qualifiers = [interpretation.qualifier] if interpretation.qualifier else []
             if key.polarity == "negated":
                 qualifiers.append("negated")
 
             param_hint = None
-            if offset_val is not None and offset_val > 0:
-                param_hint = ParameterHint(kind="exact", value=offset_val)
+            if (
+                interpretation.parameter_value is not None
+                and interpretation.parameter_value > 0
+            ):
+                param_hint = ParameterHint(
+                    kind="exact", value=interpretation.parameter_value
+                )
 
             hyp = OperationHypothesis(
                 hypothesis_id=hyp_id,
                 anchor_claim_id=claim_id,
-                name=f"{primary_family.replace('_', '-')}-like",
-                primary_family=primary_family,
+                name=f"{interpretation.primary_family.replace('_', '-')}-like",
+                primary_family=interpretation.primary_family,  # type: ignore[arg-type]
                 qualifiers=qualifiers,
                 parameter_hint=param_hint,
                 evidence_refs=claim.evidence_refs,
@@ -244,22 +365,29 @@ def build_unary_claims_and_hypotheses(
                 matched_examples=[],
                 excluded_examples=[],
                 transformation_note=(
-                    f"supported rows match a {primary_family.replace('_', ' ')} story"
+                    "supported rows match a "
+                    f"{interpretation.primary_family.replace('_', ' ')} story"
                 ),
-                search_hint=f"instantiate {operator}({', '.join(key.source_column_ids)})",
+                search_hint=(
+                    f"instantiate {public_operator}({', '.join(key.source_column_ids)})"
+                    if public_operator is not None
+                    else "preserve stable constant target-region evidence"
+                ),
             )
             hypotheses.append(hyp)
 
             # Defer final public seed emission to the seed planner.
+            if public_operator is None:
+                continue
             source_cols = list(key.source_column_ids)
-            expression = f"{operator}({','.join(source_cols)})"
+            expression = f"{public_operator}({','.join(source_cols)})"
 
             seed = SeedDraft(
                 seed_kind="hypothesis_derived",
                 inclusion_basis="mechanism",
                 hypothesis_refs=[hyp_id],
                 observation_refs=[claim_id, hyp_id] + claim.evidence_refs,
-                operator=operator,
+                operator=public_operator,
                 arity=1,
                 source_column_ids=source_cols,
                 expression=expression,

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from ..core.expressions import parse_expression
-from ..core.step_rules import parse_step_id, validate_expression_for_step
+from ..core.step_rules import (
+    parse_step_id,
+    validate_expression_for_step,
+    validate_expression_sources_for_step,
+)
 from . import ids
 from .schemas import CandidateOutput, DeductionOutput, ObservationOutput
 
@@ -28,7 +32,11 @@ def _validate_expression_operator_match(operator: str, expression: str) -> str |
     return None
 
 
-def validate_observation(output: ObservationOutput) -> list[str]:
+def validate_observation(
+    output: ObservationOutput,
+    *,
+    columns: dict[str, list[str]] | None = None,
+) -> list[str]:
     errors: list[str] = []
     if not ids.is_valid_step_id(output.step_id):
         return [f"Invalid step_id: {output.step_id}"]
@@ -99,11 +107,23 @@ def validate_observation(output: ObservationOutput) -> list[str]:
             f"Seed {seed.seed_id}: {message}"
             for message in validate_expression_for_step(seed.expression, step)
         )
+        if columns is not None:
+            errors.extend(
+                f"Seed {seed.seed_id}: {message}"
+                for message in validate_expression_sources_for_step(
+                    seed.expression,
+                    step,
+                    columns,
+                )
+            )
     return errors
 
 
 def validate_candidates(
-    output: CandidateOutput, observation: ObservationOutput
+    output: CandidateOutput,
+    observation: ObservationOutput,
+    *,
+    columns: dict[str, list[str]] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if output.step_id != observation.step_id:
@@ -178,6 +198,15 @@ def validate_candidates(
             f"Candidate {candidate.candidate_id}: {message}"
             for message in validate_expression_for_step(candidate.expression, step)
         )
+        if columns is not None:
+            errors.extend(
+                f"Candidate {candidate.candidate_id}: {message}"
+                for message in validate_expression_sources_for_step(
+                    candidate.expression,
+                    step,
+                    columns,
+                )
+            )
 
     valid_candidate_ids = {candidate.candidate_id for candidate in output.candidates}
     for record in output.candidate_pattern_records:

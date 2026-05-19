@@ -32,10 +32,10 @@ uv run python3 train_sft.py
 uv run modal run upload_adapter.py
 ```
 
-## Procedural Reasoner
+## Procedural CoT Reasoner
 
-Run the procedural trace generator via the package entrypoint:
+Run validated bit-manipulation investigation rows through the package-native procedural CoT runtime:
 
 ```sh
-uv run --frozen python -m procedural_reasoner.generator_v2
+uv run --frozen python -m procedural_cot_reasoner.runtime.cli --id 01e395d0 --rewrite-model nemotron-3-nano:30b-cloud --rewrite-timeout-seconds 900 --no-rewrite-think
 ```
