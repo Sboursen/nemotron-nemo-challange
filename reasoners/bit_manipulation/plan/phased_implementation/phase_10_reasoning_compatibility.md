@@ -39,7 +39,7 @@ Behavioral tests:
 - `reasoning_bit_manipulation(problem)` accepts repo-level `Problem` objects with `id: str` and ignores prompt/answer fields for bit investigation lookup.
 - `None` responses remain compatible with `rule_unknown` handling.
 - Successful responses contain exactly one boxed answer and no hidden/private fields.
-- Normal calls on all seven fixtures do not write `.tmp/bit-manipulation-reasoner/` artifacts, skip records, DTO JSON, private failure JSON, rewrite inputs, or rendered CoT/debug files.
+- Normal calls on all seven fixtures do not write bit-manipulation `.tmp/` artifacts, skip records, DTO JSON, private failure JSON, rewrite inputs, or rendered CoT/debug files.
 
 Expected first failure:
 

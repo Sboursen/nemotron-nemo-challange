@@ -315,11 +315,13 @@ Fallback output must not expose problem id, artifact paths, `chosen_formula`, hi
 
 Normal `reasoning.py` execution writes no artifacts. Debug/export must be explicit.
 
-Export root:
+Default export root is package-local and timestamped unless the caller passes `export_root`:
 
 ```text
-references/tonghuikang/.tmp/bit-manipulation-reasoner/
+references/tonghuikang/reasoners/bit_manipulation/.tmp/<YYYYMMDDTHHMMSSZ>/
 ```
+
+Explicit `export_root` values are treated as exact output roots for tests/custom runs.
 
 Artifact layout:
 
@@ -365,7 +367,7 @@ batches/
     solved.jsonl
 ```
 
-`bit_proof_dto.json` is the authoritative complete public proof artifact. Public per-step files are derived views for inspection and calibration; they must not become a second source of truth.
+`bit_proof_dto.json` is the authoritative complete public proof artifact. Public per-step files are derived views for inspection and calibration; they must not become a second source of truth. Their `source_bit_proof_dto_path` field is export metadata for locating the authoritative DTO and is not part of `BitProofDTO`, `BitRewriteInput`, or rendered CoT text.
 
 Public proof artifacts may include visible trace state, public column plan, patterns, operation hypotheses, candidate validations, materialization steps, row/bit/slice evidence, query-row calculation, final-answer path, rewrite input, rendered fallback/CoT text, and render status. Public artifacts must not include `chosen_formula`, hidden/gold answers, prediction metadata, formula replay metadata, private formula DAG ids, canonical structural keys, query-row `OUT`, query-row comparison to `OUT`, or `dto_kind="private"` objects.
 
@@ -521,13 +523,20 @@ class CalibrationConfig:
     proposed_thresholds: Mapping[str, int | float]
     proposed_caps: Mapping[str, int]
     lock_in_requested: bool
+    full_accepted_problem_ids: tuple[str, ...]
 ```
 
 Mode behavior:
 
 - `seven_fixture`: exactly the seven fixture ids from the phased README; valid for CI and fast regression.
-- `accepted_sample`: deterministic sampled subset of accepted rows using `random_seed`; valid for iteration only.
-- `accepted_full`: every accepted row in `problems.jsonl`; required before threshold or cap lock-in.
+- `accepted_sample`: deterministic sampled subset of accepted rows using `random_seed`; valid for iteration only. If `random_seed` is `None`, sampling still uses the fixed default seed `0` while preserving `config.random_seed = None` to show the caller did not supply a seed.
+- `accepted_full`: every accepted row in the authoritative canonical inventory; required before threshold or cap lock-in.
+
+Authoritative accepted inventory proof:
+
+- The only authoritative proof for `accepted_full` lock-in is the canonical accepted inventory loaded from `investigations/bit_manipulation/problems.jsonl` and filtered to rows with both `correct = true` and `validated_correct = true`.
+- Caller-supplied full accepted inventories are non-authoritative metadata. They may be recorded for diagnostics and mismatch detection, but they cannot self-certify that a partial run covered the full accepted set.
+- `accepted_full` lock-in is allowed only when the requested problem ids exactly match the canonical accepted inventory, all pass/fail checks pass, lock-in is requested, and at least one threshold or cap change is proposed.
 
 Calibration report schema:
 
@@ -547,6 +556,7 @@ class CalibrationReport:
     fallback_use: Mapping[str, int]
     cap_omissions: Mapping[str, int]
     mismatch_counts: Mapping[str, int]
+    examples: Mapping[str, Mapping[str, tuple[Mapping[str, object], ...]]]
     rewrite_payload_size: Mapping[str, int | float]
     pass_fail: CalibrationPassFail
     lock_in: CalibrationLockInDecision
@@ -577,6 +587,7 @@ class CalibrationReportRecord:
     fallback_use: Mapping[str, int]
     mismatch_counts: Mapping[str, int]
     rewrite_payload_bytes: int
+    examples: Mapping[str, Mapping[str, tuple[Mapping[str, object], ...]]]
 
 
 @dataclass(frozen=True)
@@ -596,6 +607,7 @@ class CalibrationLockInDecision:
     lock_in_allowed: bool
     mode: CalibrationMode
     full_accepted_run_completed: bool
+    full_accepted_inventory_proven: bool
     threshold_changes: Mapping[str, int | float]
     cap_changes: Mapping[str, int]
     reasons: tuple[str, ...]
@@ -630,7 +642,7 @@ Pass/fail and lock-in criteria:
 - fail if deterministic ordering, cap accounting, or root validation semantics change.
 - fail if threshold changes alter materialization decisions or final-answer paths; thresholds control evidence quality only.
 - CI may pass on `seven_fixture`; threshold/cap lock-in is not allowed from `seven_fixture` or `accepted_sample`.
-- threshold/cap lock-in is allowed only after `accepted_full` completes, all pass/fail checks pass, and report deltas are reviewed.
+- threshold/cap lock-in is allowed only after `accepted_full` completes against the authoritative canonical accepted inventory, all pass/fail checks pass, and report deltas are reviewed.
 - lock-in records must name exact threshold/cap changes and must not contain private formula ids in public artifacts.
 
 Re-run equivalent calibration for pattern detectors:

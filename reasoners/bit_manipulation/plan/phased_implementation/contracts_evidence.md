@@ -595,27 +595,26 @@ Selection uses variant C: local structural family priority first (`constant_regi
 
 ## Candidate-Frontier Composition Evidence
 
-Composition evidence is optional public validation context for the current materialization wave. It computes anonymous formula-adjacent compositions over current `candidate_N` ids and already-visible public sources, then compares the anonymous composed value to visible support-row `OUT`.
+Composition evidence is optional public validation context for the current materialization wave. It computes public-plan-adjacent compositions over current `candidate_N` ids and already-visible public sources, then compares the composed value to the public materialized parent `Col_N` named by `comparison_ref`.
 
-It is not formula search, not a materialization rule, and not a final-answer path. It must not expose future result `Col_N`, future `Step_N`, private formula parent ids, private formula node ids, formula provenance, rejected/off-formula alternatives, query-row `OUT`, or anonymous query-row answer paths.
+It is not formula search, not a materialization rule, and not a final-answer path. It must not expose private formula parent ids, private formula node ids, formula provenance, rejected/off-formula alternatives, query-row `OUT`, or anonymous query-row answer paths.
 
 Selection rules:
 
-- After current-wave candidates are mechanically computed but before new public `Col_N` ids are assigned, inspect only immediate formula parent nodes of current-wave candidates.
-- Emit a `CompositionEvidence` record only when all operands of that immediate parent are available as current step-local `candidate_N`, visible `IN`, or prior-step visible `Col_N`.
+- After current-wave candidates are mechanically computed, inspect public `column_plan` nodes whose `source_refs` include current-wave columns.
+- Emit a `CompositionEvidence` record only when all operands of that public parent are available as current step-local `candidate_N`, visible `IN`, or prior-step visible `Col_N`.
 - Do not enumerate all candidate pairs.
 - Do not enumerate all operators.
-- Do not choose best-looking anonymous compositions by `OUT`.
+- Do not choose best-looking compositions by `OUT`.
 - Do not emit contrast/rejected anonymous compositions.
-- Do not explain why the private formula prior chose the group.
+- Do not explain private formula provenance for the group.
 
-Private formula DAG metadata needed for composition evidence:
+Public plan metadata needed for composition evidence:
 
-- canonical formula node ids are private, nonserialized implementation keys.
-- each private node records operator, normalized child node keys, parent node keys, and whether it is the root.
-- parent groups are derived from this canonical AST before public `Col_N` assignment for the current wave.
-- root-adjacent means the immediate parent is the root or lies on the private path from the current node to the root.
-- public composition records expose only `CE_N`, `CMP_N`, `Step_N`, `candidate_N`, `IN`, `Col_N`, operator, public source roles, and support-row comparisons.
+- `column_plan` operator/source records provide candidate parent groups.
+- `comparison_ref` is the public materialized `Col_N` that the composition should reproduce.
+- root-adjacent priority is derived from the public column graph path to the root column.
+- public composition records expose only `CE_N`, `Step_N`, `candidate_N`, `IN`, `Col_N`, operator, public source roles, and support-row comparisons to the public `comparison_ref` column.
 
 ```python
 CompositionSourceKind = Literal["candidate", "visible_column", "input"]
@@ -637,7 +636,7 @@ class CompositionEvidence:
     scope: CompositionScope
     operator: Literal["XOR", "AND", "OR", "CHOICE", "MAJ"]
     source_refs: tuple[CompositionSourceRef, ...]
-    comparison_ref: Literal["OUT"]
+    comparison_ref: str
     row_evidence: tuple[CompositionRowEvidence, ...]
     bit_summary: tuple[CompositionBitSummary, ...]
     slice_summary: tuple[CompositionSliceSummary, ...]
@@ -671,8 +670,8 @@ class CompositionRowEvidence:
     row_id: str
     source_values: Mapping[str, str]
     composed_value: str
-    out_value: str
-    composed_xor_diff: str
+    reference_value: str
+    composed_reference_xor_diff: str
     matching_bits: tuple[int, ...]
     differing_bits: tuple[int, ...]
     bit_effects: tuple[CompositionBitEffect, ...]
@@ -684,30 +683,30 @@ class CompositionBitEffect:
     bit: int
     source_bits: Mapping[str, int]
     composed_bit: int
-    out_bit: int
+    reference_bit: int
     xor_diff_bit: int
     effect_kind: CompositionEffectKind
 
 
 CompositionEffectKind = Literal[
-    "xor_flip_matches_out",
-    "xor_flip_differs_from_out",
+    "xor_flip_match",
+    "xor_flip_mismatch",
     "xor_preserve_match",
     "xor_preserve_mismatch",
-    "and_force_zero_matches_out",
-    "and_force_zero_differs_from_out",
-    "and_pass_through_matches_out",
-    "and_pass_through_differs_from_out",
-    "or_force_one_matches_out",
-    "or_force_one_differs_from_out",
-    "or_pass_through_matches_out",
-    "or_pass_through_differs_from_out",
-    "choice_true_branch_matches_out",
-    "choice_true_branch_differs_from_out",
-    "choice_false_branch_matches_out",
-    "choice_false_branch_differs_from_out",
-    "maj_consensus_matches_out",
-    "maj_consensus_differs_from_out",
+    "and_force_zero_match",
+    "and_force_zero_mismatch",
+    "and_pass_through_match",
+    "and_pass_through_mismatch",
+    "or_force_one_match",
+    "or_force_one_mismatch",
+    "or_pass_through_match",
+    "or_pass_through_mismatch",
+    "choice_true_branch_match",
+    "choice_true_branch_mismatch",
+    "choice_false_branch_match",
+    "choice_false_branch_mismatch",
+    "maj_consensus_match",
+    "maj_consensus_mismatch",
     "maj_minority_overridden",
 ]
 
@@ -718,7 +717,7 @@ class CompositionBitSummary:
     bit_label: str
     source_bits_by_row: Mapping[str, Mapping[str, int]]
     composed_bits_by_row: Mapping[str, int]
-    out_bits_by_row: Mapping[str, int]
+    reference_bits_by_row: Mapping[str, int]
     xor_diff_bits_by_row: Mapping[str, int]
     matching_rows: tuple[str, ...]
     differing_rows: tuple[str, ...]
@@ -731,10 +730,10 @@ class CompositionSliceSummary:
     bit_slice: BitSlice
     source_slice_values_by_row: Mapping[str, Mapping[str, str]]
     composed_slice_values_by_row: Mapping[str, str]
-    out_slice_values_by_row: Mapping[str, str]
+    reference_slice_values_by_row: Mapping[str, str]
     xor_diff_slices_by_row: Mapping[str, str]
-    fully_matches_out_rows: tuple[str, ...]
-    partially_matches_out_rows: tuple[str, ...]
+    fully_matches_reference_rows: tuple[str, ...]
+    partially_matches_reference_rows: tuple[str, ...]
     differing_rows: tuple[str, ...]
     relation: CompositionSliceRelation
     support_level: Literal["direct", "partial", "diagnostic"]
@@ -745,7 +744,7 @@ class CompositionSliceEffect:
     bit_slice: BitSlice
     source_slice_values: Mapping[str, str]
     composed_slice: str
-    out_slice: str
+    reference_slice: str
     xor_diff_slice: str
     relation: CompositionSliceRelation
 
@@ -759,19 +758,19 @@ class CompositionStableSlice:
 
 
 CompositionSliceRelation = Literal[
-    "composed_slice_matches_out",
-    "composed_slice_partially_matches_out",
-    "composed_slice_differs_from_out",
-    "composed_constant_zero_matches_out",
-    "composed_constant_one_matches_out",
-    "composed_stable_value_matches_out",
-    "composed_stable_value_differs_from_out",
+    "composed_slice_matches_reference",
+    "composed_slice_partially_matches_reference",
+    "composed_slice_differs_from_reference",
+    "composed_constant_zero_matches_reference",
+    "composed_constant_one_matches_reference",
+    "composed_stable_value_matches_reference",
+    "composed_stable_value_differs_from_reference",
 ]
 ```
 
 Use `ref_kind="input"` and `ref_id="IN"` for `IN` sources. Do not model `IN` as a public `Col_N`.
 
-Composition evidence emission is deterministic. If an immediate formula-adjacent parent group has all operands available, emit it unless the cap prunes it. Weak or mismatching selected evidence is emitted with appropriate support level. Absence does not weaken materialization correctness.
+Composition evidence emission is deterministic. If a public parent group has all operands available, emit it unless the cap prunes it. Weak or mismatching selected evidence is emitted with appropriate support level. Absence does not weaken materialization correctness.
 
 Cap selection for more than four groups:
 

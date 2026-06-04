@@ -38,7 +38,7 @@ Behavioral tests:
 - Call `reasoning_bit_manipulation(problem)` with a minimal malformed object and assert `None`.
 - Call `reasoning_bit_manipulation(problem)` with each required real fixture wrapped as the existing `reasoners.store_types.Problem` object if easily available; assert it does not raise and returns `None` until solving exists.
 - Verify the real fixture helper locates all seven required ids in `problems.jsonl`.
-- Verify normal API calls create no files under `references/tonghuikang/.tmp/bit-manipulation-reasoner/`.
+- Verify normal API calls create no files under `references/tonghuikang/reasoners/bit_manipulation/.tmp/`.
 
 Expected first failure:
 

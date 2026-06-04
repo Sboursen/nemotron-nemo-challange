@@ -35,7 +35,7 @@ Add or extend behavior suites such as:
 Behavioral tests:
 
 - Normal API still writes no artifacts.
-- Explicit debug/export mode writes under `references/tonghuikang/.tmp/bit-manipulation-reasoner/` only.
+- Explicit debug/export mode writes by default under `references/tonghuikang/reasoners/bit_manipulation/.tmp/<timestamp>/`.
 - Public export writes authoritative `bit_proof_dto.json` for solved problems.
 - Public per-step exports are derived from the authoritative public DTO and include `step_dto.json`, `visible_trace_before.json`, `materializations.json`, `pattern_evidence.json`, `calculations.json`, `validation.json`, `visible_trace_delta.json`, and Step 2+ `frontier_composition_evidence.json` where applicable.
 - Private export writes failure/debug records only in `private/` paths.

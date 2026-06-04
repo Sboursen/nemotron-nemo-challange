@@ -63,6 +63,9 @@ Implementation behavior:
 - Keep final-answer correctness driven by mechanical computation and root validation.
 - Support fast subset calibration during implementation, but run full accepted-set calibration and review aggregate detector/validation reports before locking new thresholds or caps.
 - Record calibration output only through explicit debug/calibration commands.
+- `accepted_sample` is deterministic even when no seed is supplied: the implementation uses fixed default seed `0`, while the report keeps `config.random_seed = None` to indicate no caller seed was provided.
+- `accepted_full` lock-in requires authoritative canonical inventory proof from `investigations/bit_manipulation/problems.jsonl` rows with both `correct = true` and `validated_correct = true`. Caller-supplied full accepted inventories are diagnostics only and cannot certify a partial run as complete.
+- Calibration remains an explicit tooling submodule and must not alter the runtime package API imported by normal reasoning.
 
 ## Checklist
 

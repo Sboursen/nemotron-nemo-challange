@@ -6,32 +6,32 @@ This directory is the implementation-ready BDD/TDD plan for the native bit-manip
 references/tonghuikang/reasoners/bit_manipulation/
 ```
 
-This directory is the standalone implementation specification for the native reasoner. A coding agent should be able to implement phases 1-12 by reading this README, the current phase file, and the local contract appendices in this directory only.
+This directory is the standalone implementation specification for the native reasoner. A coding agent should be able to implement phases 1-13 by reading this README, the current phase file, and the local contract appendices in this directory only.
 
 Phase names describe implementation sequencing only. Tests must be organized by stable behavior, not by phase number.
 
 ## Standalone Spec Contract
 
-This directory owns the active implementation contract for phases 1-12.
+This directory owns the active implementation contract for phases 1-13.
 
 Standalone acceptance criteria:
 
-- A coding agent must not need any parent planning document to implement phases 1-12.
+- A coding agent must not need any parent planning document to implement phases 1-13.
 - Every referenced type has a field-level schema in a local contract appendix.
 - Every referenced id family has explicit allowed/forbidden rules in a local contract appendix.
 - Every phase links to the local contract appendices it depends on.
-- Exact optional LLM prompt/template work is out of scope for phases 1-12; deterministic fallback rendering and render validation are specified locally.
+- Exact optional LLM prompt/template work is out of scope for phases 1-13; deterministic fallback rendering and render validation are specified locally.
 - Original planning docs may remain as historical notes, but implementation requirements must be resolved here before coding continues.
 
 Core decisions preserved here:
 
 - Use `target_input` for the query-row `IN`, not artifact `target`, outside input loading.
 - Keep support rows public with `IN` and `OUT`; keep query row public with `target_input` and no `OUT`.
-- Build formula-guided public column plans, not search/deduction traces.
+- Build formula-guided public column plans, not search/deduction traces. Phase 13 corrects evidence semantics: formula-guided planning may select materializations privately, but public pattern evidence must be derived from visible public state before candidate operations are revealed.
 - Use `BitProofDTO`, `ColumnPlanNode`, `VisibleTraceDelta`, `OperationHypothesis`, `BitRewriteInput`, and `BitReasonerFailure` as defined in the local contract appendices.
 - Keep `OperationHypothesis` as a fresh native structured descriptor, not a port of old procedural claim/hypothesis objects.
 - Keep `BitRewriteInput` free of `problem_id`; debug/export paths may carry ids outside the payload.
-- Use deterministic fallback CoT/render guardrails at the rewrite boundary; exact optional LLM template/prompt work is out of scope for phases 1-12.
+- Use deterministic fallback CoT/render guardrails at the rewrite boundary; exact optional LLM template/prompt work is out of scope for phases 1-13.
 - Preserve the public/private split: public DTOs use `dto_kind="public"`; private/debug records use `dto_kind="private"` and never feed rewrite input or final output.
 - Keep normal `reasoning.py` execution clean: no DTO/debug artifacts, rewrite input files, private failures, or skip records are written by the public API.
 
@@ -137,6 +137,7 @@ Do not use bare `pytest` as the package signal.
 | 10 | [`phase_10_reasoning_compatibility.md`](phase_10_reasoning_compatibility.md) | Existing `reasoning.py` caller contract and no-artifact normal behavior are verified. |
 | 11 | [`phase_11_debug_export.md`](phase_11_debug_export.md) | Explicit debug/export writes separated public/private artifacts without changing normal API. |
 | 12 | [`phase_12_calibration.md`](phase_12_calibration.md) | Calibration reports improve evidence quality without changing final-answer correctness. |
+| 13 | [`phase_13_visible_pattern_evidence_repair.md`](phase_13_visible_pattern_evidence_repair.md) | Hotfix authority for visible-state pattern evidence: mandatory observations, separated operation introductions, operation-pattern validation for every introduced column, root-output validation, target replay, and vertical BDD/TDD slices. |
 
 ## Phase Completion Rules
 
@@ -153,7 +154,7 @@ Each phase is complete only when all of the following are true:
 
 ## CoT Scope
 
-Exact optional LLM CoT section/template/prompt design is out of scope for phases 1-12. The standalone in-scope contract is deterministic fallback rendering plus strict render validation in [`contracts_rewrite_export_calibration.md`](contracts_rewrite_export_calibration.md).
+Exact optional LLM CoT section/template/prompt design is out of scope for phases 1-13. The standalone in-scope contract is deterministic fallback rendering plus strict render validation in [`contracts_rewrite_export_calibration.md`](contracts_rewrite_export_calibration.md).
 
 Out-of-scope optional LLM work includes:
 
@@ -163,7 +164,7 @@ Out-of-scope optional LLM work includes:
 - Rewrite-dot prompt.
 - Post-rewrite coverage validator for detailed CoT sections.
 
-Do not block phases 1-12 on optional LLM prompt/template work.
+Do not block phases 1-13 on optional LLM prompt/template work.
 
 ## Standalone Audit
 
