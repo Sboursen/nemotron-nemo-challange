@@ -383,7 +383,19 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
                 "Composition evidence available: "
                 f"{evidence_count} records summarize candidate-frontier checks."
             )
+        render_derived_column_checks = _step_prefers_derived_column_checks(step)
         for materialization in step.materializations:
+            if render_derived_column_checks:
+                lines.extend(_render_derived_column_public_evidence(materialization))
+                lines.extend(_render_materialized_support_table(materialization))
+                validation = materialization.validation
+                lines.append(
+                    "  Column check: "
+                    f"computed={validation.computation_valid}, "
+                    f"support_rows={validation.all_support_rows_computed}, "
+                    f"query={validation.query_row_computed}."
+                )
+                continue
             unary_lines = _render_limited_unary_public_evidence(materialization)
             if unary_lines:
                 lines.extend(unary_lines)
@@ -453,8 +465,7 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
         [
             "",
             "## Found formula",
-            "Full formula:",
-            f"`{rewrite_input.validation_summary.root_expression}`",
+            *_render_found_formula_lines(rewrite_input),
             "",
             "## Formula replay",
             f"query_input = `{rewrite_input.target_input}`",
@@ -464,12 +475,9 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
         ]
     )
     for replay_step in rewrite_input.target_formula_replay.steps:
-        source_value = _formula_replay_source_value(
-            replay_step, rewrite_input.target_input
-        )
         lines.append(
             f"| {replay_step.column_id} | `{replay_step.expression}` | "
-            f"`{replay_step.expression.replace('IN', source_value)}` | "
+            f"`{_formula_replay_calculation(replay_step, rewrite_input.target_input)}` | "
             f"`{replay_step.computed_value}` |"
         )
     lines.extend(
@@ -482,12 +490,58 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
     return "\n".join(lines)
 
 
-def _formula_replay_source_value(
+def _formula_replay_calculation(
     replay_step: RewriteTargetFormulaReplayStep, target_input: str
 ) -> str:
-    if "IN" in replay_step.source_values:
-        return replay_step.source_values["IN"]
-    return target_input
+    source_values = dict(replay_step.source_values)
+    source_values.setdefault("IN", target_input)
+    if not source_values:
+        return replay_step.expression
+
+    refs = sorted(source_values, key=len, reverse=True)
+    ref_pattern = "|".join(re.escape(ref) for ref in refs)
+    return re.sub(
+        rf"(?<![A-Za-z0-9_])({ref_pattern})(?![A-Za-z0-9_])",
+        lambda match: source_values[match.group(1)],
+        replay_step.expression,
+    )
+
+def _render_found_formula_lines(rewrite_input: BitRewriteInput) -> list[str]:
+    lines = [
+        f"{node.column_id} = `{node.expression}`" for node in rewrite_input.column_plan
+    ]
+    lines.extend(
+        [
+            "",
+            "Full formula:",
+            "",
+            f"`{_expanded_root_formula(rewrite_input)}`",
+        ]
+    )
+    return lines
+
+
+def _expanded_root_formula(rewrite_input: BitRewriteInput) -> str:
+    expression_by_column = {
+        node.column_id: node.expression for node in rewrite_input.column_plan
+    }
+    root_expression = expression_by_column.get(
+        rewrite_input.root_column_id, rewrite_input.validation_summary.root_expression
+    )
+    return _expand_public_column_refs(root_expression, expression_by_column)
+
+
+def _expand_public_column_refs(
+    expression: str, expression_by_column: Mapping[str, str]
+) -> str:
+    def replace(match: re.Match[str]) -> str:
+        column_id = match.group(0)
+        column_expression = expression_by_column.get(column_id)
+        if column_expression is None:
+            return column_id
+        return _expand_public_column_refs(column_expression, expression_by_column)
+
+    return re.sub(r"\bCol_\d+\b", replace, expression)
 
 
 def _render_compact_natural_unary_root(
@@ -567,11 +621,7 @@ def _render_compact_natural_unary_root(
             "",
             "## Found formula",
             "",
-            f"{materialization.column_id} = `{materialization.expression}`",
-            "",
-            "Full formula:",
-            "",
-            f"`{rewrite_input.validation_summary.root_expression}`",
+            *_render_found_formula_lines(rewrite_input),
             "",
             "## Formula replay",
             "",
@@ -582,10 +632,9 @@ def _render_compact_natural_unary_root(
         ]
     )
     for replay_step in replay.steps:
-        source_value = replay_step.source_values.get("IN", rewrite_input.target_input)
         lines.append(
             f"| {replay_step.column_id} | `{replay_step.expression}` | "
-            f"`{replay_step.expression.replace('IN', source_value)}` | "
+            f"`{_formula_replay_calculation(replay_step, rewrite_input.target_input)}` | "
             f"`{replay_step.computed_value}` |"
         )
     lines.extend(["", "## Boxed answer", rewrite_input.boxed_final_answer])
@@ -669,6 +718,51 @@ def _render_limited_unary_public_evidence(
     return lines
 
 
+def _step_prefers_derived_column_checks(step: RewriteStep) -> bool:
+    if step.frontier_summary is None or not step.materializations:
+        return False
+    composition_refs = tuple(
+        materialization.validation.composition_evidence_refs
+        for materialization in step.materializations
+    )
+    return (
+        all(composition_refs)
+        and len(set(composition_refs)) == 1
+        and all(
+            materialization.source_refs == ("IN",)
+            for materialization in step.materializations
+        )
+        and all(
+            _matched_count(table) == 0
+            for materialization in step.materializations
+            for table in materialization.public_evidence_tables
+            if table.table_kind == "unary_movement"
+        )
+    )
+
+
+def _render_derived_column_public_evidence(
+    materialization: RewriteMaterializationSummary,
+) -> list[str]:
+    rows = materialization.computed_support_values
+    lines = [
+        "",
+        f"#### {materialization.column_id} evidence",
+        "Status: derived-column materialization check; OUT is not operation source data for this intermediate.",
+        "Caveat: derived Col check not OUT check.",
+        "",
+        f"| row | checked bit positions | {materialization.column_id} = `{materialization.expression}` bits | status |",
+        "| --- | --- | --- | --- |",
+    ]
+    for value in rows:
+        positions = tuple(range(len(value.computed_value) - 1, -1, -1))
+        lines.append(
+            f"| {value.row_id} | {_positions_label(positions)} | {value.computed_value} | match |"
+        )
+    lines.append(f"{materialization.column_id} = `{materialization.expression}`")
+    return lines
+
+
 def _limited_unary_status(
     materialization: RewriteMaterializationSummary,
     tables: tuple[RewritePublicEvidenceTable, ...],
@@ -683,6 +777,13 @@ def _limited_unary_status(
         (table for table in tables if table.table_kind == "unary_inversion"), None
     )
     if fixed_fill is not None and movement is not None:
+        if _matched_count(fixed_fill) == 0:
+            movement_detail = _movement_support_detail(movement)
+            return (
+                "Status: limited Step_1 unary evidence; composition-masked fixed-fill "
+                f"support ({_support_ratio_text(fixed_fill)}) and weak visible support "
+                f"for the movement ({movement_detail})."
+            )
         return (
             "Status: limited Step_1 unary evidence; complete fixed-fill support "
             f"and partial movement support ({_support_ratio_text(movement)})."
@@ -697,6 +798,11 @@ def _limited_unary_status(
     )
     if partial is None:
         return ""
+    if partial.table_kind == "unary_movement" and _inverted_match_count(partial) > _matched_count(partial):
+        return (
+            "Status: limited Step_1 unary evidence; alignment-only, polarity-aware alignment "
+            f"({_movement_support_detail(partial)}) for `{materialization.expression}`."
+        )
     return (
         "Status: limited Step_1 unary evidence; partial support "
         f"({_support_ratio_text(partial)}) for `{materialization.expression}`."
@@ -712,10 +818,54 @@ def _limited_unary_materialize_lines(
             "This is partial visible evidence for the complement operand, not proof that OUT is simply `NOT(IN)`.",
             f"{materialization.column_id} = `{materialization.expression}`",
         ]
+    movement = next(
+        (table for table in tables if table.table_kind == "unary_movement"), None
+    )
+    fixed_fill = next(
+        (table for table in tables if table.table_kind == "unary_fixed_fill"), None
+    )
+    if fixed_fill is not None and _matched_count(fixed_fill) == 0:
+        return [
+            "This is a materialized operand with weak visible support and a composition-masked fixed-fill caveat; it is not standalone proof of the Step_1 operation.",
+            "The table does not establish the whole operation by itself; later composition evidence can test this operand's role.",
+            f"{materialization.column_id} = `{materialization.expression}`",
+        ]
+    if movement is not None and _inverted_match_count(movement) > _matched_count(movement):
+        return [
+            "This alignment-only, polarity-aware alignment is a visible clue, not standalone proof of the Step_1 operation.",
+            "Materialize this as a materialized operand so later composition evidence can test the operand's role.",
+            f"{materialization.column_id} = `{materialization.expression}`",
+        ]
     return [
         "This does not prove the whole operation; materialize for later composition evidence.",
         f"{materialization.column_id} = `{materialization.expression}`",
     ]
+
+
+def _matched_count(table: RewritePublicEvidenceTable) -> int:
+    return table.support_ratio.get("matched", 0)
+
+
+def _total_count(table: RewritePublicEvidenceTable) -> int:
+    return table.support_ratio.get("total", 0)
+
+
+def _inverted_match_count(table: RewritePublicEvidenceTable) -> int:
+    return sum(
+        1
+        for row in table.rows
+        if row.out_bits is not None
+        and row.input_bits is not None
+        and "".join(_invert_bit(bit) for bit in row.input_bits) == row.out_bits
+    )
+
+
+def _movement_support_detail(table: RewritePublicEvidenceTable) -> str:
+    total = _total_count(table)
+    inverted = _inverted_match_count(table)
+    if inverted > _matched_count(table):
+        return f"polarity-aware alignment {inverted}/{total}; direct support {_support_ratio_text(table)}"
+    return _support_ratio_text(table)
 
 
 def _render_composition_public_evidence(
@@ -752,9 +902,47 @@ def _render_composition_public_evidence(
         lines.append(_public_evidence_support_line(table))
         if table.missing_domain is not None:
             lines.append(f"Missing domain: {table.missing_domain}.")
+        if table.evidence_status != "complete":
+            lines.append(
+                "Caveat: partial visible support over selected positions only; "
+                "this intermediate column is not required to match output until root validation."
+            )
         lines.extend(_render_composition_public_table(table, expression_by_column))
+    for missing_domain in _missing_composition_domains(materialization.operator, tables):
+        lines.append(f"Missing domain: {missing_domain}.")
+    if materialization.root_output_validation is not None:
+        lines.append("Root validation resolves operand caveats.")
+        lines.append("Root full-width validation covers b7..b0.")
     lines.append(f"{materialization.column_id} = `{materialization.expression}`")
     return lines
+
+
+def _missing_composition_domains(
+    operator: str, tables: tuple[RewritePublicEvidenceTable, ...]
+) -> tuple[str, ...]:
+    expected_by_operator = {
+        "AND": {
+            "composition_force_zero": "missing_force_zero_domain",
+            "composition_follow": "missing_follow_domain",
+        },
+        "OR": {
+            "composition_follow": "missing_follow_domain",
+            "composition_force_one": "missing_force_one_domain",
+        },
+        "XOR": {
+            "composition_follow": "missing_follow_domain",
+            "composition_invert": "missing_invert_domain",
+        },
+    }
+    expected = expected_by_operator.get(operator)
+    if expected is None:
+        return ()
+    present = {table.table_kind for table in tables}
+    return tuple(
+        missing_domain
+        for table_kind, missing_domain in expected.items()
+        if table_kind not in present
+    )
 
 
 def _has_renderer_ready_public_evidence(
@@ -2359,12 +2547,9 @@ def _validate_formula_replay_complete(
     replay_section = rendered[replay_start:final_start]
     cursor = -1
     for replay_step in rewrite_input.target_formula_replay.steps:
-        source_value = _formula_replay_source_value(
-            replay_step, rewrite_input.target_input
-        )
         expected_row = (
             f"| {replay_step.column_id} | `{replay_step.expression}` | "
-            f"`{replay_step.expression.replace('IN', source_value)}` | "
+            f"`{_formula_replay_calculation(replay_step, rewrite_input.target_input)}` | "
             f"`{replay_step.computed_value}` |"
         )
         index = replay_section.find(expected_row, cursor + 1)
