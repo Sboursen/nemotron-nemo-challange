@@ -14,20 +14,20 @@
 
 ## Query row
 
-query_input: 01100110
+query_input = `01100110`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
+### Step 1
 
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 
 Visible shifted slice: OUT[b5] follows IN[b2] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -45,11 +45,11 @@ The checked offset is +3: IN[b2] lands at OUT[b5]. A left shift by 3 moves IN[b2
 
 Col_1 = `SHL_3(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 
 Visible shifted slice: OUT[b3] follows IN[b7] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -67,11 +67,11 @@ The checked offset is -4: IN[b7] lands at OUT[b3]. A right shift by 4 moves IN[b
 
 Col_2 = `SHR_4(IN)`
 
-#### Col_3 evidence
+#### Checking Col_3
 
 Visible shifted-wrap bit: OUT[b5] follows IN[b0] on 6 of 7 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -89,7 +89,7 @@ The checked offset is +5 with wraparound: IN[b0] lands at OUT[b5]. These visible
 
 Col_3 = `ROTL_5(IN)`
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `SHL_3(IN)` full value | Col_2 = `SHR_4(IN)` full value | Col_3 = `ROTL_5(IN)` full value |
 | --- | --- | --- | --- |
@@ -101,14 +101,14 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_6 | 00111000 | 00001110 | 11111100 |
 | Row_7 | 11101000 | 00000011 | 10100111 |
 
-### Step_2
+### Step 2
 
-The current visible trace has IN, support-row OUT, query_input, Col_1, Col_2, and Col_3.
-Operation sources: Col_1, Col_2, Col_3. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, Col_1, Col_2, and Col_3.
+I use Col_1, Col_2, Col_3 as operation sources and compare candidates against OUT.
 
 Majority evidence: support output OUT equals the bitwise majority of Col_1, Col_2, and Col_3 on every checked support-row bit.
 
-sources: Col_1 = `SHL_3(IN)`, Col_2 = `SHR_4(IN)`, Col_3 = `ROTL_5(IN)`. evidence target: support-row OUT.
+I use Col_1 = `SHL_3(IN)`, Col_2 = `SHR_4(IN)`, Col_3 = `ROTL_5(IN)` and compare the selected result against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_1`, `Col_2`, `Col_3`, `majority OUT bits`, and `OUT bits` are all read at those same positions.
 
@@ -122,7 +122,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_6 | b7..b0 | 00111000 | 00001110 | 11111100 | 00111100 | 00111100 | match |
 | Row_7 | b7..b0 | 11101000 | 00000011 | 10100111 | 10100011 | 10100011 | match |
 
-When at least two of Col_1, Col_2, and Col_3 have bit 1, OUT has bit 1; when at least two have bit 0, OUT has bit 0. That is a bitwise majority operation, so materialize:
+When at least two of Col_1, Col_2, and Col_3 have bit 1, OUT has bit 1; when at least two have bit 0, OUT has bit 0. That is a bitwise majority operation, so I materialize:
 
 Col_4 = `MAJ(Col_1,Col_2,Col_3)`
 
@@ -138,7 +138,7 @@ Col_4 = `MAJ(Col_1,Col_2,Col_3)`
 
 Col_4 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `SHL_3(IN)`
 Col_2 = `SHR_4(IN)`
@@ -149,7 +149,7 @@ Full formula:
 
 `MAJ(SHL_3(IN), SHR_4(IN), ROTL_5(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `01100110`
 
@@ -160,6 +160,5 @@ query_input = `01100110`
 | Col_3 | `ROTL_5(IN)` | `ROTL_5(01100110)` | `11001100` |
 | Col_4 | `MAJ(Col_1,Col_2,Col_3)` | `MAJ(00110000,00000110,11001100)` | `00000100` |
 
-## Final answer
-
+## Boxed answer
 \boxed{00000100}

@@ -15,20 +15,20 @@
 
 ## Query row
 
-query_input: 00100001
+query_input = `00100001`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
+### Step 1
 
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 
 Visible fixed-fill clue: the high seven OUT bits are zero on every support row, which is consistent with a right shift by 7.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a fixed-effect region. `fixed-effect region` names the operation effect, `checked bit positions` names the OUT positions being inspected, and `OUT bits` are read from support-row OUT at those positions.
 
@@ -62,11 +62,11 @@ This table shows the visible fixed-fill part. The moved b0 rows remain partial, 
 
 Col_1 = `SHR_7(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 
 Visible complement clue: at the low output bit, OUT follows `NOT IN` on 6 of 8 support rows. The mismatches leave this as partial unary evidence before composition.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks an inverted same-position relation. `checked bit positions` names one shared bit-position scheme. `IN bits`, `NOT IN bits`, and `OUT bits` are all read or derived at those same positions.
 
@@ -85,7 +85,7 @@ This is partial visible evidence for the complement operand, not proof that OUT 
 
 Col_2 = `NOT(IN)`
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `SHR_7(IN)` full value | Col_2 = `NOT(IN)` full value |
 | --- | --- | --- |
@@ -98,16 +98,16 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_7 | 00000001 | 01010001 |
 | Row_8 | 00000001 | 01000001 |
 
-### Step_2
+### Step 2
 
-The current visible trace has IN, support-row OUT, query_input, Col_1, and Col_2.
-Operation sources: Col_1, Col_2. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, Col_1, and Col_2.
+I use Col_1, Col_2 as operation sources and compare candidates against OUT.
 
 AND evidence has two visible domains: when Col_1 is 0, OUT is forced to 0; when Col_1 is 1, OUT follows Col_2.
 
 #### Force-zero domain
 
-source condition: Col_1 = `SHR_7(IN)` is 0. evidence target: support-row OUT.
+I compare the Col_1 = `SHR_7(IN)` is 0 case against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_1`, `Col_2`, `forced OUT bits`, and `OUT bits` are all read or derived at those same positions.
 
@@ -124,7 +124,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 
 #### Follow domain
 
-source condition: Col_1 = `SHR_7(IN)` is 1. evidence target: support-row OUT.
+I compare the Col_1 = `SHR_7(IN)` is 1 case against the support-row OUT values.
 
 In these rows, the only checked position is b0. Since Col_1[b0] = 1, AND should follow Col_2[b0].
 
@@ -136,7 +136,7 @@ In these rows, the only checked position is b0. Since Col_1[b0] = 1, AND should 
 | Row_7 | b0 | 1 | 1 | 1 | 1 | match |
 | Row_8 | b0 | 1 | 1 | 1 | 1 | match |
 
-That is an AND operation, so materialize:
+That is an AND operation, so I materialize:
 
 Col_3 = `AND(Col_1,Col_2)`
 
@@ -153,7 +153,7 @@ Col_3 = `AND(Col_1,Col_2)`
 
 Col_3 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `SHR_7(IN)`
 Col_2 = `NOT(IN)`
@@ -163,7 +163,7 @@ Full formula:
 
 `AND(SHR_7(IN), NOT(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `00100001`
 
@@ -173,6 +173,5 @@ query_input = `00100001`
 | Col_2 | `NOT(IN)` | `NOT(00100001)` | `11011110` |
 | Col_3 | `AND(Col_1,Col_2)` | `AND(00000000,11011110)` | `00000000` |
 
-## Final answer
-
+## Boxed answer
 \boxed{00000000}

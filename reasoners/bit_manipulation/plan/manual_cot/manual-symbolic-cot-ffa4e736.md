@@ -204,8 +204,6 @@ replay: query_input=10010101
 | Col_3 | `NOT_SHL_6(IN)` | `NOT_SHL_6(10010101)` | `10111111` |
 | Col_4 | `CHOICE(Col_1,Col_2,Col_3)` | `CHOICE(10101000,01100101,10111111)` | `00110111` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00110111}

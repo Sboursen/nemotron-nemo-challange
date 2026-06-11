@@ -452,8 +452,6 @@ replay: query_input=00111000
 | Col_8 | `AND(Col_1,Col_6)` | `AND(01111100,11111000)` | `01111000` |
 | Col_9 | `XOR(Col_7,Col_8)` | `XOR(01110111,01111000)` | `00001111` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00001111}

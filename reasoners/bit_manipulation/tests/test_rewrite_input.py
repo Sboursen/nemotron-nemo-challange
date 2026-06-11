@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import fields, is_dataclass
 from typing import Any
 
@@ -13,6 +14,7 @@ from reasoners.bit_manipulation.rewrite_input import (
 )
 
 from .fixtures import (
+    CANONICAL_PROBLEMS_JSONL,
     REQUIRED_FIXTURE_IDS,
     load_required_fixture_payloads,
     problem_from_fixture_payload,
@@ -175,9 +177,12 @@ def test_rewrite_input_orders_0ec17d2e_step_4_phase_13_records() -> None:
     )
     assert materialization["operation_introduction"]["introduction_id"] == "OI_8"
     assert materialization["operation_pattern_validation_target"] is not None
-    assert materialization["operation_pattern_validation"]["result"][
-        "all_observed_bits_realized"
-    ] is True
+    assert (
+        materialization["operation_pattern_validation"]["result"][
+            "all_observed_bits_realized"
+        ]
+        is True
+    )
     assert materialization["root_output_validation_target"]["validation_scope"] == (
         "root_output_support_rows"
     )
@@ -207,17 +212,174 @@ def test_rewrite_input_orders_and_links_step_1_phase_13_records(
             "operation_pattern_validation_target",
         ]
         assert materialization["visible_pattern_observations"]
-        assert materialization["operation_introduction"][
-            "linked_observation_ids"
-        ] == observation_ids
-        assert materialization["operation_pattern_validation_target"][
-            "linked_observation_ids"
-        ] == observation_ids
+        assert (
+            materialization["operation_introduction"]["linked_observation_ids"]
+            == observation_ids
+        )
+        assert (
+            materialization["operation_pattern_validation_target"][
+                "linked_observation_ids"
+            ]
+            == observation_ids
+        )
         assert all(
             observation["visible_sources"] == ["IN"]
             and observation["visible_target"] != materialization["column_id"]
             for observation in materialization["visible_pattern_observations"]
         )
+
+
+def test_f5d096da_rewrite_input_exposes_renderer_ready_complete_unary_table() -> None:
+    rewrite_input = _rewrite_input_for_fixture("f5d096da")
+    serialized = serialize_bit_rewrite_input(rewrite_input)
+    materialization = serialized["steps"][0]["materializations"][0]
+
+    table = _public_table(materialization, "unary_movement")
+
+    assert table["evidence_status"] == "complete"
+    assert table["source_ref"] == "IN"
+    assert table["target_ref"] == "OUT"
+    assert table["target_role"] == "support_out_check"
+    assert table["support_ratio"] == {"matched": 7, "total": 7}
+    assert table["mismatch_rows"] == []
+    assert table["caveats"] == []
+    assert table["missing_domain"] is None
+    assert table["checked_bit_positions"] == [
+        "b7",
+        "b6",
+        "b5",
+        "b4",
+        "b3",
+        "b2",
+        "b1",
+        "b0",
+    ]
+    assert table["source_bit_positions"] == [
+        "b2",
+        "b1",
+        "b0",
+        "b7",
+        "b6",
+        "b5",
+        "b4",
+        "b3",
+    ]
+    row_1 = _public_row(table, "Row_1")
+    assert row_1 == {
+        "dto_kind": "public",
+        "row_id": "Row_1",
+        "checked_bit_positions": ["b7", "b6", "b5", "b4", "b3", "b2", "b1", "b0"],
+        "source_bit_positions_by_ref": {
+            "IN": ["b2", "b1", "b0", "b7", "b6", "b5", "b4", "b3"]
+        },
+        "source_bits_by_ref": {"IN": "10110101"},
+        "input_bits": "10110101",
+        "out_bits": "10110101",
+        "expected_bits": "10110101",
+        "forced_bits": None,
+        "majority_bits": None,
+        "selected_bits": None,
+        "status": "match",
+    }
+
+
+def test_780bf5c8_rewrite_input_exposes_partial_unary_and_and_tables() -> None:
+    rewrite_input = _rewrite_input_for_fixture("780bf5c8")
+    serialized = serialize_bit_rewrite_input(rewrite_input)
+    step_1 = serialized["steps"][0]
+    step_2 = serialized["steps"][1]
+    shr = next(
+        item for item in step_1["materializations"] if item["expression"] == "SHR_7(IN)"
+    )
+    not_in = next(
+        item for item in step_1["materializations"] if item["expression"] == "NOT(IN)"
+    )
+    and_root = step_2["materializations"][0]
+
+    fixed_fill = _public_table(shr, "unary_fixed_fill")
+    movement = _public_table(shr, "unary_movement")
+    inversion = _public_table(not_in, "unary_inversion")
+    force_zero = _public_table(and_root, "composition_force_zero")
+    follow = _public_table(and_root, "composition_follow")
+
+    assert fixed_fill["evidence_status"] == "complete"
+    assert fixed_fill["support_ratio"] == {"matched": 8, "total": 8}
+    assert fixed_fill["checked_bit_positions"] == [
+        "b7",
+        "b6",
+        "b5",
+        "b4",
+        "b3",
+        "b2",
+        "b1",
+    ]
+    assert _public_row(fixed_fill, "Row_1")["forced_bits"] == "0000000"
+    assert _public_row(fixed_fill, "Row_1")["out_bits"] == "0000000"
+
+    assert movement["evidence_status"] == "partial"
+    assert movement["support_ratio"] == {"matched": 5, "total": 8}
+    assert movement["mismatch_rows"] == ["Row_1", "Row_3", "Row_5"]
+    assert "partial unary evidence" in movement["caveats"]
+    assert _public_row(movement, "Row_1")["source_bits_by_ref"] == {"IN": "1"}
+    assert _public_row(movement, "Row_1")["out_bits"] == "0"
+    assert _public_row(movement, "Row_1")["status"] == "mismatch"
+
+    assert inversion["evidence_status"] == "partial"
+    assert inversion["support_ratio"] == {"matched": 6, "total": 8}
+    assert inversion["mismatch_rows"] == ["Row_2", "Row_6"]
+    assert "not standalone proof" in inversion["caveats"]
+    assert _public_row(inversion, "Row_2")["expected_bits"] == "1"
+    assert _public_row(inversion, "Row_2")["out_bits"] == "0"
+
+    assert force_zero["source_refs"] == ["Col_1", "Col_2"]
+    assert force_zero["target_ref"] == "OUT"
+    assert force_zero["evidence_status"] == "complete"
+    assert force_zero["support_ratio"] == {"matched": 8, "total": 8}
+    assert _public_row(force_zero, "Row_2")["forced_bits"] == "00000000"
+    assert _public_row(force_zero, "Row_2")["out_bits"] == "00000000"
+
+    assert follow["evidence_status"] == "complete"
+    assert follow["support_ratio"] == {"matched": 5, "total": 5}
+    assert follow["missing_domain"] is None
+    assert _public_row(follow, "Row_7")["expected_bits"] == "1"
+    assert _public_row(follow, "Row_7")["out_bits"] == "1"
+
+
+def test_01e395d0_rewrite_input_exposes_composition_source_target_rows() -> None:
+    rewrite_input = _rewrite_input_for_fixture("01e395d0")
+    serialized = serialize_bit_rewrite_input(rewrite_input)
+    root = next(
+        item
+        for step in serialized["steps"]
+        for item in step["materializations"]
+        if item["column_id"] == serialized["root_column_id"]
+    )
+
+    follow = _public_table(root, "composition_follow")
+    force_one = _public_table(root, "composition_force_one")
+
+    assert follow["operator"] == "OR"
+    assert follow["source_refs"] == ["Col_1", "Col_4"]
+    assert follow["source_ref"] == "Col_1"
+    assert follow["condition_ref"] == "Col_4"
+    assert follow["target_ref"] == "OUT"
+    assert follow["evidence_status"] == "complete"
+    assert follow["support_ratio"] == {"matched": 8, "total": 8}
+    assert _public_row(follow, "Row_1")["source_bits_by_ref"] == {
+        "Col_1": "00001",
+        "Col_4": "00000",
+    }
+    assert _public_row(follow, "Row_1")["expected_bits"] == "00001"
+    assert _public_row(follow, "Row_1")["out_bits"] == "00001"
+
+    assert force_one["operator"] == "OR"
+    assert force_one["source_refs"] == ["Col_1", "Col_4"]
+    assert force_one["condition_ref"] == "Col_4"
+    assert force_one["evidence_status"] == "complete"
+    assert force_one["support_ratio"] == {"matched": 8, "total": 8}
+    assert _public_row(force_one, "Row_2")["forced_bits"] == "11111"
+    assert _public_row(force_one, "Row_2")["out_bits"] == "11111"
+    assert "OUT" not in force_one["source_refs"]
 
 
 def _all_dto_kinds_are_public(value: Any) -> bool:
@@ -258,3 +420,28 @@ def _all_scalar_strings(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
     return ()
+
+
+def _rewrite_input_for_fixture(fixture_id: str) -> BitRewriteInput:
+    with CANONICAL_PROBLEMS_JSONL.open() as handle:
+        for line in handle:
+            payload = json.loads(line)
+            if payload.get("id") == fixture_id:
+                return build_bit_rewrite_input(
+                    build_bit_manipulation_proof_dto(
+                        problem_from_fixture_payload(payload)
+                    )
+                )
+    raise AssertionError(f"Missing fixture id: {fixture_id}")
+
+
+def _public_table(materialization: dict[str, Any], table_kind: str) -> dict[str, Any]:
+    return next(
+        table
+        for table in materialization["public_evidence_tables"]
+        if table["table_kind"] == table_kind
+    )
+
+
+def _public_row(table: dict[str, Any], row_id: str) -> dict[str, Any]:
+    return next(row for row in table["rows"] if row["row_id"] == row_id)

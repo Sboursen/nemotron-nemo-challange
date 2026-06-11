@@ -73,8 +73,6 @@ replay: query_input=11101000
 | --- | --- | --- | --- |
 | Col_1 | `ROTL_5(IN)` | `ROTL_5(11101000)` | `00011101` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00011101}

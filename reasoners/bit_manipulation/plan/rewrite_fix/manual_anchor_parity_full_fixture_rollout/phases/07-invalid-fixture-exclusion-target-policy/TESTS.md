@@ -10,6 +10,6 @@ uv run --frozen pytest reasoners/bit_manipulation/tests/test_formula_replay.py -
 uv run --frozen pytest reasoners/bit_manipulation/tests -q
 ```
 
-Expected RED: each unsupported-family representative starts as `None` or invalid.
+Expected RED: sweep metrics count invalid rows as missing rendered fixtures or do not report exclusion explicitly.
 
-Expected GREEN: every previously `None` fixture renders validated compact natural CoT with exactly one correct boxed answer.
+Expected GREEN: all validated-correct accepted fixtures are in the active target, all 23 invalid rows are excluded and reported separately, and every accepted rendered fixture has exactly one correct boxed answer.

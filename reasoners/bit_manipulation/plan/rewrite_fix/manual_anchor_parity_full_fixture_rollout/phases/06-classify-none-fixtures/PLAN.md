@@ -1,27 +1,27 @@
-# Phase 06: Classify None Fixtures
+# Phase 06: Confirm Invalid Excluded Rows
 
 Status: `ready-for-agent`
 
 ## Goal
 
-Identify and classify the 23 canonical fixtures that currently return `None` so full fixture support or fixture-acceptance policy can be implemented by vertical slices.
+Confirm and lock the inventory of 23 raw canonical rows that are excluded from the active rendered target because they are not validated-correct accepted inputs.
 
 ## Scope And Non-Goals
 
-Scope: diagnostic test/report for the known `None` fixture ids, family classification, and public DTO/rendering/input-acceptance gap labels.
+Scope: diagnostic test/report for the known invalid row ids, family labels, and input-acceptance exclusion reason.
 
-Non-goals: do not fix unsupported families in this phase unless a tiny harness bug blocks classification.
+Non-goals: do not implement renderer or DTO support for these invalid rows; do not loosen input acceptance.
 
 ## Subagent Instructions
 
 - Start from the pre-plan inventory below, then add a focused classifier test/tool to keep it reproducible.
-- Record all 23 fixture ids and families in this phase `EXECUTION.md` and root `EXECUTION.md`.
+- Record all 23 invalid row ids, family labels, and exclusion reason in this phase `EXECUTION.md` and root `EXECUTION.md`.
 - Expected family buckets from prior run: `phase1_base=4`, `phase2_binary=7`, `phase3_ternary=3`, `phase4_nested_binary=4`, `phase5_residual=5`.
-- Classify by input acceptance gate, public DTO gap, renderer gap, or solver unsupported path.
+- Verify the current gap label is `input_acceptance_gate` for every excluded row.
 
 ## Pre-Plan Inventory
 
-All 23 currently fail in `build_bit_manipulation_proof_dto` with `Bit-manipulation investigation row is not an accepted validated row.` Each row has `validated_correct=false`, so the current gap label is `input_acceptance_gate` until phase 06 decides whether to support, revalidate, or exclude it.
+All 23 currently fail in `build_bit_manipulation_proof_dto` with `Bit-manipulation investigation row is not an accepted validated row.` Each row has `validated_correct=false` and `correct=false`, so the current policy is to exclude them from the active rendered target.
 
 | fixture id | phase label | formula | gold | prediction |
 | --- | --- | --- | --- | --- |
@@ -51,15 +51,16 @@ All 23 currently fail in `build_bit_manipulation_proof_dto` with `Bit-manipulati
 
 ## TDD Checklist
 
-- RED: add a full-sweep or focused assertion proving `None` outputs exist and are identified.
-- GREEN: produce deterministic classification output without changing renderer support.
-- REFACTOR: keep classification usable by phase 07.
+- RED: add a focused assertion proving the 23 invalid ids are rejected by input acceptance and recorded.
+- GREEN: produce deterministic invalid-row classification output without changing renderer support.
+- REFACTOR: keep the invalid-row inventory usable by phase 07 target-selection tests.
 
 ## Acceptance Criteria
 
-- All 23 current `None` fixture ids are listed.
-- Each id has a family bucket and likely support gap.
-- The classifier verifies the current `input_acceptance_gate` gap for `validated_correct=false` rows before phase 07 chooses support or policy resolution.
+- All 23 invalid row ids are listed.
+- Each id has a family bucket and `input_acceptance_gate` exclusion label.
+- The classifier verifies `validated_correct=false` and `correct=false` for every excluded row.
+- The classifier verifies these rows are outside the active validated-correct accepted target.
 - Classifier does not write public debug artifacts during normal test runs unless explicitly temporary/test-local.
 - Old report/debug behavior remains absent for rendered fixtures.
 
@@ -71,4 +72,4 @@ All 23 currently fail in `build_bit_manipulation_proof_dto` with `Bit-manipulati
 
 ## Orchestrator Verification
 
-Run the classifier test and ensure it records the complete 23-id set before phase 07.
+Run the classifier test and ensure it records the complete 23-id excluded set before phase 07.

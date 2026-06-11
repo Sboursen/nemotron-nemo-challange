@@ -13,18 +13,18 @@
 | Row_8 | 01000111 | 11011101 |
 
 ## Query row
-query_input: 10011001
+query_input = `10011001`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+### Step 1
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 Visible high-bit movement: OUT[b7..b6] follows IN[b1..b0] on 7 of 8 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -43,10 +43,10 @@ The checked offset is +6: IN[b1..b0] lands at OUT[b7..b6]. These visible rows ar
 
 Col_1 = `SHL_6(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 Visible shifted-wrap relation: OUT follows ROTL_2(IN) exactly on 4 of 8 support rows, with the other rows showing where a later OR can raise bits.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation with wraparound. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated rotation; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -65,9 +65,9 @@ The checked offset is +2 with wraparound: IN[b5..b0] lands at checked positions 
 
 Col_2 = `ROTL_2(IN)`
 
-#### Step_1 materialization
+#### Step 1 materialization
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `SHL_6(IN)` full value | Col_2 = `ROTL_2(IN)` full value |
 | --- | --- | --- |
@@ -80,13 +80,13 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_7 | 10000000 | 10101011 |
 | Row_8 | 11000000 | 00011101 |
 
-### Step_2
-The current visible trace has IN, support-row OUT, query_input, Col_1, and Col_2.
-Operation sources: Col_1 and Col_2. OUT is evidence/check data only, not an operation source.
+### Step 2
+At this point the proof has IN, OUT support rows, the query input, Col_1, and Col_2.
+I use Col_1 and Col_2 as operation sources and compare candidates against OUT.
 
 Follow-domain evidence: where Col_2 is 0, support output OUT follows Col_1.
 
-condition: Col_2 = `ROTL_2(IN)`. source: Col_1 = `SHL_6(IN)`. evidence target: support-row OUT.
+Under condition Col_2 = `ROTL_2(IN)`, I compare Col_1 = `SHL_6(IN)` against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_2`, `Col_1`, `expected OUT bits`, and `OUT bits` are all read at those same positions.
 
@@ -103,7 +103,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 
 Force-one-domain evidence: where Col_2 is 1, support output OUT is forced to 1 on the supported positions.
 
-condition: Col_2 = `ROTL_2(IN)`. source: Col_1 = `SHL_6(IN)`. evidence target: support-row OUT.
+Under condition Col_2 = `ROTL_2(IN)`, I compare Col_1 = `SHL_6(IN)` against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_2`, `Col_1`, `forced OUT bits`, and `OUT bits` are all read at those same positions.
 
@@ -118,7 +118,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_7 | b7,b5,b3,b1..b0 | 1 / 1 / 1 / 11 | 1 / 0 / 0 / 00 | 1 / 1 / 1 / 11 | 1 / 1 / 1 / 11 | match |
 | Row_8 | b4..b2,b0 | 111 / 1 | 000 / 0 | 111 / 1 | 111 / 1 | match |
 
-When Col_2 is 0, OUT follows Col_1. When Col_2 is 1, OUT is forced to 1. That is OR with Col_2, so materialize:
+When Col_2 is 0, OUT follows Col_1. When Col_2 is 1, OUT is forced to 1. That is OR with Col_2, so I materialize:
 
 Col_3 = `OR(Col_1,Col_2)`
 
@@ -137,7 +137,7 @@ Materializing Col_3 on the support rows gives:
 
 Col_3 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `SHL_6(IN)`
 Col_2 = `ROTL_2(IN)`
@@ -147,7 +147,7 @@ Full formula:
 
 `OR(SHL_6(IN), ROTL_2(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `10011001`
 
@@ -157,5 +157,5 @@ query_input = `10011001`
 | Col_2 | `ROTL_2(IN)` | `ROTL_2(10011001)` | `01100110` |
 | Col_3 | `OR(Col_1,Col_2)` | `OR(01000000,01100110)` | `01100110` |
 
-## Final answer
+## Boxed answer
 \boxed{01100110}

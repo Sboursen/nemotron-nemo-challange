@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from reasoners.bit_manipulation import reasoning_bit_manipulation
@@ -11,6 +13,7 @@ from reasoners.bit_manipulation.rewrite_input import (
 )
 
 from .fixtures import (
+    CANONICAL_PROBLEMS_JSONL,
     REQUIRED_FIXTURE_IDS,
     assert_exactly_one_boxed_answer,
     load_required_fixture_payloads,
@@ -28,6 +31,46 @@ EXPECTED_TARGET_ANSWERS = {
     "0ec17d2e": "00111111",
 }
 
+COVERED_COMPACT_FIXTURE_IDS = (
+    *REQUIRED_FIXTURE_IDS,
+    "f5d096da",
+    "780bf5c8",
+    "0311b798",
+    "034fb629",
+)
+
+COMPACT_SECTION_ORDER = (
+    "## Support rows",
+    "## Query row",
+    "## Formula Search",
+    "## Found formula",
+    "## Formula replay",
+    "## Boxed answer",
+)
+
+FORBIDDEN_OLD_REPORT_TERMS = (
+    "## Column plan",
+    "## Target",
+    "## Target evaluation",
+    "## Steps",
+    "Visible before:",
+    "Visible pattern observations:",
+    "Linked visible observations:",
+    "Pattern bundle",
+    "Evidence bundle:",
+    "Validation:",
+    "Root-output validation",
+    "## Composition observations",
+    "candidate_",
+    "PE_",
+    "PB_",
+    "VE_",
+    "CMP_",
+    "IO_VPO_",
+    "VPO_",
+    "Target_Explaining_Bundle",
+)
+
 
 @pytest.mark.parametrize("fixture_id", REQUIRED_FIXTURE_IDS)
 def test_deterministic_fallback_renders_stable_public_markdown(fixture_id: str) -> None:
@@ -39,8 +82,9 @@ def test_deterministic_fallback_renders_stable_public_markdown(fixture_id: str) 
     rendered = render_deterministic_fallback(rewrite_input)
 
     assert rendered.startswith("# Bit manipulation proof")
-    assert "## Support rows" in rendered
-    assert "## Target evaluation" in rendered
+    _assert_compact_public_contract(rendered)
+    assert "query_input:" in rendered
+    assert "Full formula:" in rendered
     assert "Answer:" not in rendered
     assert_exactly_one_boxed_answer(rendered, EXPECTED_TARGET_ANSWERS[fixture_id])
     assert validate_rendered_rewrite(rendered, rewrite_input) == ()
@@ -56,7 +100,306 @@ def test_public_api_routes_required_fixtures_through_validated_fallback(
 
     assert output is not None
     assert output.startswith("# Bit manipulation proof")
+    _assert_compact_public_contract(output)
     assert_exactly_one_boxed_answer(output, EXPECTED_TARGET_ANSWERS[fixture_id])
+
+
+@pytest.mark.parametrize("fixture_id", COVERED_COMPACT_FIXTURE_IDS)
+def test_compact_fallback_outputs_have_no_old_report_or_debug_terms(
+    fixture_id: str,
+) -> None:
+    rewrite_input = _rewrite_input_for_fixture(fixture_id)
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    _assert_compact_public_contract(rendered)
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+
+
+def test_f5d096da_compact_natural_fallback_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("f5d096da"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert rendered.startswith("# Bit manipulation proof")
+    assert_exactly_one_boxed_answer(rendered, "00011101")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Trace: IN, support-row OUT, query_input.",
+        "Sources: IN. OUT is check data only, not an operation source.",
+        "Status: complete visible support; all checked rows match.",
+        "Legend:",
+        "Mapping:",
+        "Root check:",
+        "Col_1 = `ROTL_5(IN)`",
+        "OUT full value",
+        "status",
+    ):
+        assert required in rendered
+    assert rendered.index(
+        "| Row_7 | b2..b0,b7..b3 | b7..b5,b4..b0 | 111 / 01011 | 111 / 01011 | match |"
+    ) < rendered.index("Col_1 = `ROTL_5(IN)`")
+    for forbidden in (
+        "IO_VPO_",
+        "PE_",
+        "PB_",
+        "VE_",
+        "CMP_",
+        "Target_Explaining_Bundle",
+    ):
+        assert forbidden not in rendered
+
+
+def test_0031df9c_compact_natural_complete_rotl6_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("0031df9c"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert rendered.startswith("# Bit manipulation proof")
+    assert_exactly_one_boxed_answer(rendered, "00110100")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Trace: IN, support-row OUT, query_input.",
+        "Sources: IN. OUT is check data only, not an operation source.",
+        "Status: complete visible support; all checked rows match.",
+        "Col_1 = `ROTL_6(IN)`",
+        "| Row_10 | b1..b0,b7..b2 | b7..b6,b5..b0 | 01 / 011110 | 01 / 011110 | match |",
+        "Root check: Col_1 matches OUT on all support rows.",
+    ):
+        assert required in rendered
+    assert rendered.index("| Row_10 | b1..b0,b7..b2") < rendered.index(
+        "Col_1 = `ROTL_6(IN)`"
+    )
+    for forbidden in (
+        "IO_VPO_",
+        "PE_",
+        "PB_",
+        "VE_",
+        "CMP_",
+        "Target_Explaining_Bundle",
+    ):
+        assert forbidden not in rendered
+
+
+def test_780bf5c8_compact_natural_limited_unary_evidence_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("780bf5c8"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert rendered.startswith("# Bit manipulation proof")
+    assert_exactly_one_boxed_answer(rendered, "00000000")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Trace: IN, support-row OUT, query_input.",
+        "Sources: IN. OUT is check data only, not an operation source.",
+        "Status: limited Step_1 unary evidence; complete fixed-fill support and partial movement support (5/8).",
+        "This does not prove the whole operation; materialize for later composition evidence.",
+        "Fixed-fill check for `SHR_7(IN)`",
+        "Support: complete (8/8); mismatches: none.",
+        "| Row_1 | SHR_7(IN) high zero-fill | b7..b1 | 0000000 | 0000000 | match |",
+        "Support: partial (5/8); mismatches: Row_1, Row_3, Row_5.",
+        "| Row_1 | b7 | b0 | 1 | 0 | mismatch |",
+        "Col_1 = `SHR_7(IN)`",
+        "Status: limited Step_1 unary evidence; partial inversion support (6/8).",
+        "This is partial visible evidence for the complement operand, not proof that OUT is simply `NOT(IN)`.",
+        "| row | checked bit positions | IN bits | NOT IN bits | OUT bits | status |",
+        "| Row_2 | b0 | 0 | 1 | 0 | mismatch |",
+        "Col_2 = `NOT(IN)`",
+    ):
+        assert required in rendered
+    assert rendered.index("Fixed-fill check for `SHR_7(IN)`") < rendered.index(
+        "Col_1 = `SHR_7(IN)`"
+    )
+    assert rendered.index("| Row_2 | b0 | 0 | 1 | 0 | mismatch |") < rendered.index(
+        "Col_2 = `NOT(IN)`"
+    )
+    for forbidden in (
+        "Status: complete visible support; all checked rows match.",
+        "proves the whole operation",
+        "establishes the whole operation",
+        "IO_VPO_",
+        "PE_",
+        "PB_",
+        "VE_",
+        "CMP_",
+        "Target_Explaining_Bundle",
+    ):
+        assert forbidden not in rendered
+
+
+def test_780bf5c8_compact_natural_and_composition_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("780bf5c8"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert_exactly_one_boxed_answer(rendered, "00000000")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Rule: AND force-zero domain; when Col_1 = `SHR_7(IN)` is 0, OUT is forced to 0.",
+        "Support: complete (8/8); mismatches: none.",
+        "| row | checked bit positions | Col_1 = `SHR_7(IN)` bits | Col_2 = `NOT(IN)` bits | forced OUT bits | OUT bits | status |",
+        "| Row_2 | b7..b0 | 00000000 | 10111101 | 00000000 | 00000000 | match |",
+        "Rule: AND follow domain; when Col_1 = `SHR_7(IN)` is 1, OUT follows Col_2 = `NOT(IN)`.",
+        "| row | checked bit positions | Col_1 = `SHR_7(IN)` bits | Col_2 = `NOT(IN)` bits | expected OUT bits | OUT bits | status |",
+        "| Row_7 | b0 | 1 | 1 | 1 | 1 | match |",
+        "Col_3 = `AND(Col_1,Col_2)`",
+        "| row | Col_3 = `AND(Col_1,Col_2)` full value | OUT full value | status |",
+        "Root check: Col_3 matches OUT on all support rows.",
+    ):
+        assert required in rendered
+    assert rendered.index("Rule: AND force-zero domain") < rendered.index(
+        "Col_3 = `AND(Col_1,Col_2)`"
+    )
+    assert "## Composition observations" not in rendered
+
+
+def test_01e395d0_compact_natural_xor_or_composition_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("01e395d0"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert_exactly_one_boxed_answer(rendered, "01011101")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Rule: XOR follow domain; when Col_3 = `NOT_SHL_7(IN)` is 0, OUT follows Col_2 = `ROTL_3(IN)`.",
+        "| row | checked bit positions | Col_3 = `NOT_SHL_7(IN)` bits | Col_2 = `ROTL_3(IN)` bits | expected OUT bits | OUT bits | status |",
+        "| Row_7 | b7 | 0 | 1 | 1 | 1 | match |",
+        "Rule: XOR invert domain; when Col_3 = `NOT_SHL_7(IN)` is 1, OUT follows NOT Col_2 = `ROTL_3(IN)`.",
+        "| row | checked bit positions | Col_3 = `NOT_SHL_7(IN)` bits | Col_2 = `ROTL_3(IN)` bits | NOT Col_2 bits | OUT bits | status |",
+        "| Row_2 | b7..b0 | 11111111 | 01100001 | 10011110 | 10011110 | match |",
+        "Col_4 = `XOR(Col_2,Col_3)`",
+        "| row | Col_4 = `XOR(Col_2,Col_3)` full value |",
+        "Rule: OR follow domain; when Col_4 = `XOR(Col_2,Col_3)` is 0, OUT follows Col_1 = `SHR_4(IN)`.",
+        "Rule: OR force-one domain; when Col_4 = `XOR(Col_2,Col_3)` is 1, OUT is forced to 1.",
+        "| row | Col_5 = `OR(Col_1,Col_4)` full value | OUT full value | status |",
+        "Root check: Col_5 matches OUT on all support rows.",
+    ):
+        assert required in rendered
+    step_2 = rendered[rendered.index("### Step_2") : rendered.index("### Step_3")]
+    assert "OUT full value" not in step_2
+    assert "## Composition observations" not in rendered
+
+
+def test_render_validation_rejects_non_root_out_full_value_table() -> None:
+    rewrite_input = _rewrite_input_for_fixture("01e395d0")
+    rendered = render_deterministic_fallback(rewrite_input)
+    injected = rendered.replace(
+        "| row | Col_4 = `XOR(Col_2,Col_3)` full value |",
+        "| row | Col_4 = `XOR(Col_2,Col_3)` full value | OUT full value | status |",
+    )
+
+    errors = validate_rendered_rewrite(injected, rewrite_input)
+
+    assert any("non-root materialization" in error for error in errors)
+
+
+def test_render_validation_rejects_formula_replay_row_omission() -> None:
+    rewrite_input = _rewrite_input_for_fixture("0ec17d2e")
+    rendered = render_deterministic_fallback(rewrite_input)
+    replay_step = rewrite_input.target_formula_replay.steps[3]
+    omitted_replay_row = f"| {replay_step.column_id} | `{replay_step.expression}` |"
+    rendered_without_replay_row = "\n".join(
+        line for line in rendered.splitlines() if omitted_replay_row not in line
+    )
+
+    errors = validate_rendered_rewrite(rendered_without_replay_row, rewrite_input)
+
+    assert any("formula replay omitted" in error for error in errors)
+
+
+def test_formula_replay_preserves_all_columns_in_order_and_duplicate_values() -> None:
+    rewrite_input = _rewrite_input_for_fixture("780bf5c8")
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    replay_section = rendered[
+        rendered.index("## Formula replay") : rendered.index("## Boxed answer")
+    ]
+    cursor = -1
+    seen_values: dict[str, int] = {}
+    for replay_step in rewrite_input.target_formula_replay.steps:
+        expected_row = (
+            f"| {replay_step.column_id} | `{replay_step.expression}` | "
+            f"`{replay_step.expression.replace('IN', rewrite_input.target_input)}` | "
+            f"`{replay_step.computed_value}` |"
+        )
+        index = replay_section.find(expected_row, cursor + 1)
+        assert index != -1, expected_row
+        cursor = index
+        seen_values[replay_step.computed_value] = (
+            seen_values.get(replay_step.computed_value, 0) + 1
+        )
+
+    assert any(count > 1 for count in seen_values.values())
+
+
+def test_0311b798_compact_natural_maj_composition_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("0311b798"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert_exactly_one_boxed_answer(rendered, "00000100")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Rule: MAJ majority domain; OUT is the bitwise majority of Col_1 = `SHL_3(IN)`, Col_2 = `SHR_4(IN)`, and Col_3 = `ROTL_5(IN)`.",
+        "Support: complete (7/7); mismatches: none.",
+        "| row | checked bit positions | Col_1 = `SHL_3(IN)` bits | Col_2 = `SHR_4(IN)` bits | Col_3 = `ROTL_5(IN)` bits | majority OUT bits | OUT bits | status |",
+        "| Row_4 | b7..b0 | 01111000 | 00000000 | 11100001 | 01100000 | 01100000 | match |",
+        "Col_4 = `MAJ(Col_1,Col_2,Col_3)`",
+        "| row | Col_4 = `MAJ(Col_1,Col_2,Col_3)` full value | OUT full value | status |",
+        "Root check: Col_4 matches OUT on all support rows.",
+    ):
+        assert required in rendered
+    assert rendered.index("majority OUT bits") < rendered.index(
+        "Col_4 = `MAJ(Col_1,Col_2,Col_3)`"
+    )
+    assert "## Composition observations" not in rendered
+
+
+def test_034fb629_compact_natural_choice_composition_rendering() -> None:
+    rewrite_input = build_bit_rewrite_input(
+        build_bit_manipulation_proof_dto(_problem_for_fixture("034fb629"))
+    )
+
+    rendered = render_deterministic_fallback(rewrite_input)
+
+    assert_exactly_one_boxed_answer(rendered, "00111001")
+    assert validate_rendered_rewrite(rendered, rewrite_input) == ()
+    _assert_compact_public_contract(rendered)
+    for required in (
+        "Rule: CHOICE selector domain; when Col_1 = `ROTL_2(IN)` is 1, OUT follows Col_2 = `ROTL_5(IN)`; when Col_1 = `ROTL_2(IN)` is 0, OUT follows Col_3 = `SHR_3(IN)`.",
+        "Support: complete (9/9); mismatches: none.",
+        "| row | checked bit positions | Col_1 = `ROTL_2(IN)` selector bits | Col_2 = `ROTL_5(IN)` true operand bits | Col_3 = `SHR_3(IN)` false operand bits | selected operand bits | OUT bits | status |",
+        "| Row_4 | b7..b0 | 01110001 | 10001011 | 00001011 | 00001011 | 00001011 | match |",
+        "Col_4 = `CHOICE(Col_1,Col_2,Col_3)`",
+        "| row | Col_4 = `CHOICE(Col_1,Col_2,Col_3)` full value | OUT full value | status |",
+        "Root check: Col_4 matches OUT on all support rows.",
+    ):
+        assert required in rendered
+    assert rendered.index("selected operand bits") < rendered.index(
+        "Col_4 = `CHOICE(Col_1,Col_2,Col_3)`"
+    )
+    assert rendered.index("selector bits") < rendered.index("true operand bits")
+    assert rendered.index("true operand bits") < rendered.index("false operand bits")
+    assert "## Composition observations" not in rendered
 
 
 @pytest.mark.parametrize(
@@ -93,10 +436,16 @@ def test_render_validation_rejects_malformed_or_private_output(
 def test_render_validation_rejects_required_materialization_omission() -> None:
     rewrite_input = _rewrite_input_for_fixture(REQUIRED_FIXTURE_IDS[0])
     rendered = render_deterministic_fallback(rewrite_input)
-    materialization_id = rewrite_input.rewrite_contract.required_materialization_ids[0]
+    materialization = rewrite_input.steps[0].materializations[0]
+    rendered_without_materialization_summary = "\n".join(
+        line
+        for line in rendered.splitlines()
+        if materialization.expression not in line
+        and "Support computations:" not in line
+    )
 
     errors = validate_rendered_rewrite(
-        rendered.replace(materialization_id, "materialization"), rewrite_input
+        rendered_without_materialization_summary, rewrite_input
     )
 
     assert any("omitted required materialization" in error for error in errors)
@@ -113,12 +462,12 @@ def test_render_validation_rejects_materializations_before_producing_steps() -> 
             "# Bit manipulation proof",
             "Required ids listed too early:",
             ", ".join(pre_step_coverage),
-            "## Steps",
+            "## Formula Search",
             *(
                 f"### {step_id}"
                 for step_id in rewrite_input.rewrite_contract.required_step_ids
             ),
-            "## Final answer",
+            "## Boxed answer",
             rewrite_input.boxed_final_answer,
         ]
     )
@@ -137,12 +486,46 @@ def test_render_validation_accepts_evidence_represented_by_pattern_summary() -> 
     assert errors == ()
 
 
-def test_render_validation_rejects_required_evidence_without_id_or_summary() -> None:
+@pytest.mark.parametrize(
+    "old_report_term",
+    (
+        "## Column plan",
+        "## Target",
+        "## Target evaluation",
+        "## Steps",
+        "Visible before:",
+        "Visible pattern observations:",
+        "Linked visible observations:",
+        "Pattern bundle PB_1",
+        "Evidence bundle: Target_Explaining_Bundle",
+        "Validation:",
+        "Root-output validation result:",
+        "## Composition observations",
+        "PE_1",
+        "PB_1",
+        "VE_1",
+        "CMP_1",
+        "IO_VPO_1",
+        "VPO_1_1",
+        "Target_Explaining_Bundle",
+    ),
+)
+def test_render_validation_rejects_old_report_terms(old_report_term: str) -> None:
     rewrite_input = _rewrite_input_for_fixture(REQUIRED_FIXTURE_IDS[0])
     rendered = render_deterministic_fallback(rewrite_input)
-    bundle_id = rewrite_input.steps[0].materializations[0].pattern_bundles[0].bundle_id
+
+    errors = validate_rendered_rewrite(f"{rendered}\n{old_report_term}", rewrite_input)
+
+    assert any("forbidden" in error for error in errors)
+
+
+def test_render_validation_rejects_required_evidence_without_id_or_summary() -> None:
+    rewrite_input = _rewrite_input_for_fixture(REQUIRED_FIXTURE_IDS[1])
+    rendered = render_deterministic_fallback(rewrite_input)
     rendered_without_bundle_summary = "\n".join(
-        line for line in rendered.splitlines() if bundle_id not in line
+        line
+        for line in rendered.splitlines()
+        if "Evidence bundle:" not in line and "Support:" not in line
     )
 
     errors = validate_rendered_rewrite(rendered_without_bundle_summary, rewrite_input)
@@ -176,21 +559,20 @@ def test_deterministic_fallback_orders_0ec17d2e_step_4_phase_13_records() -> Non
     rewrite_input = _rewrite_input_for_fixture("0ec17d2e")
 
     rendered = render_deterministic_fallback(rewrite_input)
+    _assert_compact_public_contract(rendered)
     step_4_render = rendered[
-        rendered.index("### Step_4") : rendered.index("## Root validation")
+        rendered.index("### Step_4") : rendered.index("## Found formula")
     ]
 
     expected_order = [
-        "Visible before:",
-        "Visible pattern observations:",
-        "Operation introduction OI_8:",
-        "Operation-pattern validation target:",
-        "materializes Col_8 = XOR(Col_6,Col_7)",
+        "Trace before:",
+        "#### Col_8 evidence",
+        "Rule: XOR follow domain",
+        "Rule: XOR invert domain",
+        "Col_8 = `XOR(Col_6,Col_7)`",
         "Support computations:",
-        "Query_Row computation:",
-        "Operation-pattern validation result:",
-        "Root-output validation target:",
-        "Root-output validation result:",
+        "Root check: Col_8 matches OUT on all support rows.",
+        "Column check:",
     ]
 
     cursor = -1
@@ -198,17 +580,35 @@ def test_deterministic_fallback_orders_0ec17d2e_step_4_phase_13_records() -> Non
         index = step_4_render.find(text, cursor + 1)
         assert index != -1, text
         cursor = index
-    assert rendered.index("Root-output validation result:") < rendered.index(
-        "## Target evaluation"
+    assert rendered.index("Root check: Col_8 matches OUT") < rendered.index(
+        "## Found formula"
     )
-    assert rendered.index("## Target evaluation") < rendered.index("## Final answer")
-    assert "conditional_follow_pattern" in step_4_render
-    assert "conditional_invert_pattern" in step_4_render
+    assert rendered.index("## Formula replay") < rendered.index("## Boxed answer")
+    assert "OUT is check data only, not an operation source." in step_4_render
+    assert "## Composition observations" not in rendered
     assert validate_rendered_rewrite(rendered, rewrite_input) == ()
 
 
+def _assert_compact_public_contract(rendered: str) -> None:
+    cursor = -1
+    for required in COMPACT_SECTION_ORDER:
+        index = rendered.find(required, cursor + 1)
+        assert index != -1, required
+        cursor = index
+    for forbidden in FORBIDDEN_OLD_REPORT_TERMS:
+        assert forbidden not in rendered
+
+
 def _rewrite_input_for_fixture(fixture_id: str):
-    payload = load_required_fixture_payloads()[fixture_id]
     return build_bit_rewrite_input(
-        build_bit_manipulation_proof_dto(problem_from_fixture_payload(payload))
+        build_bit_manipulation_proof_dto(_problem_for_fixture(fixture_id))
     )
+
+
+def _problem_for_fixture(fixture_id: str):
+    with CANONICAL_PROBLEMS_JSONL.open() as handle:
+        for line in handle:
+            payload = json.loads(line)
+            if payload.get("id") == fixture_id:
+                return problem_from_fixture_payload(payload)
+    raise AssertionError(f"Missing fixture id: {fixture_id}")

@@ -14,18 +14,18 @@
 | Row_9 | 01100010 | 00010110 |
 
 ## Query row
-query_input: 11100100
+query_input = `11100100`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+### Step 1
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 Visible movement support: OUT[b4] follows IN[b1] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -43,7 +43,7 @@ This table checks a movement relation. `source IN positions` and `checked OUT po
 
 Visible fixed-zero support for the low region:
 
-fill-effect check: `SHL_3(IN)` has a low zero-fill region. evidence target: checked support-row OUT positions inside that region.
+I check that `SHL_3(IN)` has a low zero-fill region against the listed OUT positions inside that region.
 
 This table checks fixed-fill positions. `fixed-effect region` names the operation-implied region; `checked bit positions` names the support-row OUT positions actually checked in that row.
 
@@ -62,10 +62,10 @@ The checked offset is +3: IN[b1] lands at OUT[b4]. A left shift by 3 moves IN[b1
 
 Col_1 = `SHL_3(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 Visible movement support: OUT[b1] follows IN[b5] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -83,7 +83,7 @@ This table checks a movement relation. `source IN positions` and `checked OUT po
 
 Visible fixed-zero support for the high region:
 
-fill-effect check: `SHR_4(IN)` has a high zero-fill region. evidence target: checked support-row OUT positions inside that region.
+I check that `SHR_4(IN)` has a high zero-fill region against the listed OUT positions inside that region.
 
 This table checks fixed-fill positions. `fixed-effect region` names the operation-implied region; `checked bit positions` names the support-row OUT positions actually checked in that row.
 
@@ -99,9 +99,9 @@ The checked offset is -4: IN[b5] lands at OUT[b1]. A right shift by 4 moves IN[b
 
 Col_2 = `SHR_4(IN)`
 
-#### Step_1 materialization
+#### Step 1 materialization
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `SHL_3(IN)` full value | Col_2 = `SHR_4(IN)` full value |
 | --- | --- | --- |
@@ -115,13 +115,13 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_8 | 11110000 | 00000101 |
 | Row_9 | 00010000 | 00000110 |
 
-### Step_2
-The current visible trace has IN, support-row OUT, query_input, Col_1, and Col_2.
-Operation sources: Col_1 and Col_2. OUT is evidence/check data only, not an operation source.
+### Step 2
+At this point the proof has IN, OUT support rows, the query input, Col_1, and Col_2.
+I use Col_1 and Col_2 as operation sources and compare candidates against OUT.
 
 Follow-domain evidence: where Col_2 is 0, support output OUT follows Col_1.
 
-condition: Col_2 = `SHR_4(IN)`. source: Col_1 = `SHL_3(IN)`. evidence target: support-row OUT.
+Under condition Col_2 = `SHR_4(IN)`, I compare Col_1 = `SHL_3(IN)` against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_2`, `Col_1`, `expected OUT bits`, and `OUT bits` are all read at those same positions.
 
@@ -139,7 +139,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 
 Invert-domain evidence: where Col_2 is 1, support output OUT follows the inverse of Col_1 on the supported positions.
 
-condition: Col_2 = `SHR_4(IN)`. source: Col_1 = `SHL_3(IN)`. evidence target: support-row OUT.
+Under condition Col_2 = `SHR_4(IN)`, I compare Col_1 = `SHL_3(IN)` against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_2`, `Col_1`, `NOT Col_1`, and `OUT bits` are all read at those same positions.
 
@@ -154,7 +154,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_8 | b2,b0 | 1 / 1 | 0 / 0 | 1 / 1 | 1 / 1 | match |
 | Row_9 | b2..b1 | 11 | 00 | 11 | 11 | match |
 
-When Col_2 is 0, OUT follows Col_1. When Col_2 is 1, OUT follows NOT Col_1. That is XOR controlled by Col_2, so materialize:
+When Col_2 is 0, OUT follows Col_1. When Col_2 is 1, OUT follows NOT Col_1. That is XOR controlled by Col_2, so I materialize:
 
 Col_3 = `XOR(Col_1,Col_2)`
 
@@ -174,7 +174,7 @@ Materializing Col_3 on the support rows gives:
 
 Col_3 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `SHL_3(IN)`
 Col_2 = `SHR_4(IN)`
@@ -184,7 +184,7 @@ Full formula:
 
 `XOR(SHL_3(IN), SHR_4(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `11100100`
 
@@ -194,5 +194,5 @@ query_input = `11100100`
 | Col_2 | `SHR_4(IN)` | `SHR_4(11100100)` | `00001110` |
 | Col_3 | `XOR(Col_1,Col_2)` | `XOR(00100000,00001110)` | `00101110` |
 
-## Final answer
+## Boxed answer
 \boxed{00101110}

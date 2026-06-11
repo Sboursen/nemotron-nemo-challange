@@ -1,5 +1,5 @@
 # Task
 
-Classify all canonical fixtures that currently return `None`.
+Confirm the invalid excluded-row inventory.
 
-Record fixture ids, family buckets, and likely public DTO/rendering gaps for phase 07 implementation.
+Record the 23 row ids, family buckets, `validated_correct=false`, `correct=false`, and `input_acceptance_gate` exclusion reason for phase 07 target-selection enforcement.

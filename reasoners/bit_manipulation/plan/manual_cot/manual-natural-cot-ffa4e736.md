@@ -15,18 +15,18 @@
 | Row_10 | 10111110 | 10101111 |
 
 ## Query row
-query_input: 10010101
+query_input = `10010101`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+### Step 1
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 Visible shifted-bit evidence: OUT[b4] follows IN[b1] on 2 of 10 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -49,10 +49,10 @@ The checked offset is +3: IN[b1] lands at OUT[b4]. A left shift by 3 moves IN[b1
 
 Col_1 = `SHL_3(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 Visible rotated-bit evidence: OUT[b7] follows IN[b1] on 4 of 10 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -75,10 +75,10 @@ The checked offset is +6 with wraparound: IN[b1] lands at OUT[b7]. A left rotati
 
 Col_2 = `ROTL_6(IN)`
 
-#### Col_3 evidence
+#### Checking Col_3
 Visible inverted moved-bit evidence: OUT[b7] follows NOT IN[b1] on 6 of 10 support rows.
 
-source: IN. derived check: NOT IN[b1] against support-row OUT[b7]. evidence target: support-row OUT.
+I compare NOT IN[b1] against support-row OUT[b7] against the support-row OUT values.
 
 This table checks movement plus inversion. `source IN positions` map to `checked OUT positions`; `NOT IN bits` are compared with support-row OUT at the checked positions.
 
@@ -97,7 +97,7 @@ This table checks movement plus inversion. `source IN positions` map to `checked
 
 Visible fixed-one support inside the low region:
 
-fill-effect check: `NOT_SHL_6(IN)` has a low one-fill region. evidence target: checked support-row OUT positions inside that region.
+I check that `NOT_SHL_6(IN)` has a low one-fill region against the listed OUT positions inside that region.
 
 This table checks fixed-fill positions. `fixed-effect region` names the operation-implied region; `checked bit positions` names the support-row OUT positions actually checked in that row.
 
@@ -116,13 +116,13 @@ This table checks fixed-fill positions. `fixed-effect region` names the operatio
 
 This table shows the visible fixed-fill part. The moved inverted-bit rows remain partial, so the column is introduced as a materialized operand for the later selector evidence.
 
-The checked top offset is +6: IN[b1] lands at OUT[b7] after inversion. The fixed-effect table shows visible OUT positions inside b2..b0; the later selector/composition evidence will make the role of this materialized operand evident without making the Step_1 table say more than it shows.
+The checked top offset is +6: IN[b1] lands at OUT[b7] after inversion. The fixed-effect table shows visible OUT positions inside b2..b0; the later selector/composition evidence will make the role of this materialized operand evident without making the Step 1 table say more than it shows.
 
 Col_3 = `NOT_SHL_6(IN)`
 
-#### Step_1 materialization
+#### Step 1 materialization
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `SHL_3(IN)` full value | Col_2 = `ROTL_6(IN)` full value | Col_3 = `NOT_SHL_6(IN)` full value |
 | --- | --- | --- | --- |
@@ -137,14 +137,14 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_9 | 01010000 | 10000010 | 01111111 |
 | Row_10 | 11110000 | 10101111 | 01111111 |
 
-### Step_2
-The current visible trace has IN, support-row OUT, query_input, Col_1, Col_2, and Col_3.
-Operation sources: Col_1, Col_2, Col_3. OUT is evidence/check data only, not an operation source.
+### Step 2
+At this point the proof has IN, OUT support rows, the query input, Col_1, Col_2, and Col_3.
+I use Col_1, Col_2, Col_3 as operation sources and compare candidates against OUT.
 
-#### Col_4 evidence
+#### Checking Col_4
 Selector-split evidence: support output OUT equals the bitwise value selected by Col_1. Where Col_1 has bit 1, OUT follows Col_2; where Col_1 has bit 0, OUT follows Col_3.
 
-sources: Col_1 = `SHL_3(IN)` as selector, Col_2 = `ROTL_6(IN)` as true source, Col_3 = `NOT_SHL_6(IN)` as false source. evidence target: support-row OUT.
+I use Col_1 = `SHL_3(IN)` as selector, Col_2 = `ROTL_6(IN)` as true source, Col_3 = `NOT_SHL_6(IN)` as false source and compare the selected result against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_1`, `Col_2`, `Col_3`, `selected operand bits`, and `OUT bits` are all read at those same positions.
 
@@ -161,7 +161,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_9 | b7..b0 | 01010000 | 10000010 | 01111111 | 00101111 | 00101111 | match |
 | Row_10 | b7..b0 | 11110000 | 10101111 | 01111111 | 10101111 | 10101111 | match |
 
-That is a bitwise selector operation, so materialize:
+That is a bitwise selector operation, so I materialize:
 
 Col_4 = `CHOICE(Col_1,Col_2,Col_3)`
 
@@ -182,7 +182,7 @@ Materializing Col_4 on the support rows gives:
 
 Col_4 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `SHL_3(IN)`
 Col_2 = `ROTL_6(IN)`
@@ -193,7 +193,7 @@ Full formula:
 
 `CHOICE(SHL_3(IN), ROTL_6(IN), NOT_SHL_6(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `10010101`
 
@@ -204,5 +204,5 @@ query_input = `10010101`
 | Col_3 | `NOT_SHL_6(IN)` | `NOT_SHL_6(10010101)` | `10111111` |
 | Col_4 | `CHOICE(Col_1,Col_2,Col_3)` | `CHOICE(10101000,01100101,10111111)` | `00110111` |
 
-## Final answer
+## Boxed answer
 \boxed{00110111}

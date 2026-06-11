@@ -12,15 +12,15 @@
 | Row_7 | 01011111 | 11101011 |
 
 ## Query row
-query_input: 11101000
+query_input = `11101000`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
-Trace: IN, support-row OUT, query_input.
+### Step 1
+The support rows show the relationship between IN and OUT, and the query input is provided.
 Sources: IN. OUT is check data only, not an operation source.
 
-#### Col_1 evidence
+#### Checking Col_1
 Status: complete visible support; all checked rows match.
 Legend: IN bits are read at source IN positions; OUT bits are read from support-row OUT at checked OUT positions.
 
@@ -52,7 +52,7 @@ Root check: materializing Col_1 on support rows gives:
 
 Root check: Col_1 matches OUT on all support rows.
 
-## Found formula
+## Formula found
 
 Col_1 = `ROTL_5(IN)`
 
@@ -60,7 +60,7 @@ Full formula:
 
 `ROTL_5(IN)`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `11101000`
 
@@ -68,5 +68,5 @@ query_input = `11101000`
 | --- | --- | --- | --- |
 | Col_1 | `ROTL_5(IN)` | `ROTL_5(11101000)` | `00011101` |
 
-## Final answer
+## Boxed answer
 \boxed{00011101}

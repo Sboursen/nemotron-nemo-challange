@@ -24,6 +24,29 @@ EXPECTED_TARGET_ANSWERS = {
     "0ec17d2e": "00111111",
 }
 
+FORBIDDEN_OLD_PUBLIC_COT_TERMS = (
+    "## Column plan",
+    "## Target",
+    "## Target evaluation",
+    "## Steps",
+    "Visible before:",
+    "Visible pattern observations:",
+    "Linked visible observations:",
+    "Pattern bundle",
+    "Evidence bundle:",
+    "Validation:",
+    "Root-output validation",
+    "## Composition observations",
+    "candidate_",
+    "PE_",
+    "PB_",
+    "VE_",
+    "CMP_",
+    "IO_VPO_",
+    "VPO_",
+    "Target_Explaining_Bundle",
+)
+
 
 def test_public_api_returns_none_for_malformed_problem() -> None:
     assert reasoning_bit_manipulation(object()) is None
@@ -43,6 +66,18 @@ def test_public_api_solves_required_real_fixtures() -> None:
         assert_exactly_one_boxed_answer(
             reasoning_bit_manipulation(problem), EXPECTED_TARGET_ANSWERS[fixture_id]
         )
+
+
+def test_public_api_outputs_no_old_report_or_debug_terms() -> None:
+    payloads = load_required_fixture_payloads()
+
+    for fixture_id in REQUIRED_FIXTURE_IDS:
+        output = reasoning_bit_manipulation(
+            problem_from_fixture_payload(payloads[fixture_id])
+        )
+        assert output is not None
+        for forbidden in FORBIDDEN_OLD_PUBLIC_COT_TERMS:
+            assert forbidden not in output
 
 
 def test_normal_public_api_calls_write_no_artifacts() -> None:

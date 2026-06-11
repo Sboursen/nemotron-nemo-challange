@@ -16,20 +16,20 @@
 
 ## Query row
 
-query_input: 11001011
+query_input = `11001011`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
+### Step 1
 
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 
 Visible wraparound clue: OUT[b6] follows IN[b4] on 8 of 9 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated rotate offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -49,11 +49,11 @@ The checked offset is +2 with wraparound: IN[b4] lands at result position b6. Th
 
 Col_1 = `ROTL_2(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 
 Visible wraparound bit: OUT[b6] follows IN[b1] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated rotate offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -73,11 +73,11 @@ The checked offset is +5 with wraparound: IN[b1] lands at result position b6.
 
 Col_2 = `ROTL_5(IN)`
 
-#### Col_3 evidence
+#### Checking Col_3
 
 Visible shifted bit: OUT[b4] follows IN[b7] on every support row.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated shift offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -97,7 +97,7 @@ The checked offset is -3: IN[b7] lands at result position b4.
 
 Col_3 = `SHR_3(IN)`
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `ROTL_2(IN)` full value | Col_2 = `ROTL_5(IN)` full value | Col_3 = `SHR_3(IN)` full value |
 | --- | --- | --- | --- |
@@ -111,14 +111,14 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_8 | 11101110 | 01110111 | 00010111 |
 | Row_9 | 00000001 | 00001000 | 00001000 |
 
-### Step_2
+### Step 2
 
-The current visible trace has IN, support-row OUT, query_input, Col_1, Col_2, and Col_3.
-Operation sources: Col_1, Col_2, Col_3. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, Col_1, Col_2, and Col_3.
+I use Col_1, Col_2, Col_3 as operation sources and compare candidates against OUT.
 
 Selector-split evidence: support output OUT equals the bitwise value selected by Col_1. Where Col_1 has bit 1, OUT follows Col_2; where Col_1 has bit 0, OUT follows Col_3.
 
-sources: Col_1 = `ROTL_2(IN)` as selector, Col_2 = `ROTL_5(IN)` as true source, Col_3 = `SHR_3(IN)` as false source. evidence target: support-row OUT.
+I use Col_1 = `ROTL_2(IN)` as selector, Col_2 = `ROTL_5(IN)` as true source, Col_3 = `SHR_3(IN)` as false source and compare the selected result against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_1`, `Col_2`, `Col_3`, `selected operand bits`, and `OUT bits` are all read at those same positions.
 
@@ -134,7 +134,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_8 | b7..b0 | 11101110 | 01110111 | 00010111 | 01110111 | 01110111 | match |
 | Row_9 | b7..b0 | 00000001 | 00001000 | 00001000 | 00001000 | 00001000 | match |
 
-That is a bitwise selector operation, so materialize:
+That is a bitwise selector operation, so I materialize:
 
 Col_4 = `CHOICE(Col_1,Col_2,Col_3)`
 
@@ -152,7 +152,7 @@ Col_4 = `CHOICE(Col_1,Col_2,Col_3)`
 
 Col_4 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `ROTL_2(IN)`
 Col_2 = `ROTL_5(IN)`
@@ -163,7 +163,7 @@ Full formula:
 
 `CHOICE(ROTL_2(IN), ROTL_5(IN), SHR_3(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `11001011`
 
@@ -174,6 +174,5 @@ query_input = `11001011`
 | Col_3 | `SHR_3(IN)` | `SHR_3(11001011)` | `00011001` |
 | Col_4 | `CHOICE(Col_1,Col_2,Col_3)` | `CHOICE(00101111,01111001,00011001)` | `00111001` |
 
-## Final answer
-
+## Boxed answer
 \boxed{00111001}

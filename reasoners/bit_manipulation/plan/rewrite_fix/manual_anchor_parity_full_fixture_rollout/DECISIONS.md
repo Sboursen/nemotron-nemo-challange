@@ -1,8 +1,8 @@
 # Decisions
 
-## D1: Manual Anchors Are Frozen Read-Only Inputs
+## D1: Manual Anchors Are Behavioral Inputs
 
-Files under `reasoners/bit_manipulation/plan/manual_cot/` must not be modified. They are behavioral anchors for parity tests, comparator rules, evidence boundaries, formula replay shape, and caveat/status semantics.
+Files under `reasoners/bit_manipulation/plan/manual_cot/` are behavioral anchors for parity tests, comparator rules, evidence boundaries, formula replay shape, and caveat/status semantics. They should not be edited casually; explicit contract-normalization or table/prose corrections must be documented.
 
 ## D2: Semantic Parity Beats Exact Snapshot Matching
 
@@ -12,13 +12,13 @@ Tests should assert manual-anchor semantics, required snippets, table families, 
 
 All fixes target procedural/deterministic compact natural CoT. Do not introduce LLM rewrite dependencies for passing anchors or canonical fixtures.
 
-## D4: Full Fixture Coverage Is A First-Class Goal
+## D4: Validated-Correct Fixture Coverage Is A First-Class Goal
 
-The plan does not stop at manual parity. The final gate requires `1602/1602` canonical fixtures to render validated public outputs with no `None` cases.
+The plan does not stop at manual parity. The final gate requires every validated-correct accepted canonical fixture to render validated public output with no accepted-fixture `None` cases.
 
-## D5: Unsupported Families Are Fixed Through Public DTO And Renderer Support
+## D5: Invalid Rows Are Excluded From The Active Target
 
-The 23 `None` fixtures should be classified by public DTO/rendering gaps and fixed as public proof support, not by private debug output or old report fallbacks.
+The 23 rows with `validated_correct=false` and `correct=false` are excluded from the active rendered target. They must remain recorded as invalid excluded rows, not converted into fixture-family renderer work unless a future policy decision revalidates them.
 
 ## D6: Old Report/Debug Behavior Remains Forbidden
 
@@ -30,7 +30,7 @@ Composite formula replay rows should show calculations using substituted source 
 
 ## D8: Symbolic Table Facts Are Comparator Oracles
 
-Phase 01 and Phase 05 should compare renderer output against symbolic-anchor semantics, not frozen natural prose snapshots. When a frozen natural prose sentence conflicts with its own preserved evidence table, the table-derived symbolic record is authoritative. `567e3da4` therefore uses `5/9` for the top-bit inversion evidence while preserving the natural-anchor inconsistency as an audit note.
+Phase 01 and Phase 05 should compare renderer output against symbolic-anchor semantics, not frozen natural prose snapshots. When natural prose conflicts with its own preserved evidence table, the table-derived symbolic record is authoritative. `567e3da4` uses `5/9` for the top-bit inversion evidence, the natural anchor now says `5 of 9`, and cleanup history belongs in planning/report docs rather than CoT-anchor audit notes.
 
 ## D9: Derived-Column Checks Are Materialization Proofs
 
@@ -44,6 +44,6 @@ Derived-column evidence such as `e98106b7` Step 1 is valid only as proof of a ma
 
 Use `intermediate_column_not_required_to_match_output`. The older spelling `intermediate_Col_not_required_to_match_OUT` is non-canonical and should not be introduced in new anchors, tests, or comparator expectations.
 
-## D12: Current 23 Non-Rendering Fixtures Fail Input Acceptance
+## D12: Current 23 Invalid Rows Fail Input Acceptance
 
-The current 23 canonical `None` cases are rows with `validated_correct=false` that fail `build_bit_manipulation_proof_dto` at the input acceptance gate before rewrite-input or compact-renderer support. Phase 06 should start from the recorded inventory rather than rediscovering the ids, then decide whether each case belongs in solver support, fixture acceptance policy, or exclusion from the `1602/1602` target.
+The current 23 invalid rows have `validated_correct=false` and `correct=false`, and fail `build_bit_manipulation_proof_dto` at the input acceptance gate before rewrite-input or compact-renderer support. Phase 06 should confirm the recorded inventory and Phase 07 should enforce their exclusion from the active validated-correct accepted target.

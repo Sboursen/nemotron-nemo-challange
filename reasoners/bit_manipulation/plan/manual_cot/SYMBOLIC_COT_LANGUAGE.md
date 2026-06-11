@@ -23,7 +23,8 @@ normalizing proof lines into compact symbolic records.
 - Preserve weak, partial, alignment-only, polarity, fixed-fill, selected-slice,
   derived-column, and composition-masked caveats as explicit flags.
 - Do not introduce problem ids, hidden query-row answers, raw evidence ids,
-  candidate ids, private formula provenance, debug labels, or artifact metadata.
+  candidate ids, private formula provenance, audit labels, report labels, debug
+  labels, renderer labels, comparator labels, or artifact metadata.
 
 ## Section Skeleton
 
@@ -38,18 +39,14 @@ Keep this public markdown section order:
 #### Col_<number> evidence
 ## Found formula
 ## Formula replay
-## Final answer
-### Boxed answer
+## Boxed answer
 ```
 
 Final answer sections must not repeat the answer in multiple symbolic records.
 Use only:
 
 ```text
-## Final answer
-
-### Boxed answer
-
+## Boxed answer
 \boxed{00111001}
 ```
 
@@ -108,11 +105,10 @@ decision:
 materialize:
 validate:
 replay:
-audit_note:
 ```
 
-Do not use duplicated final-answer proof-key records. The boxed answer subsection
-is the final answer.
+Do not use duplicated final-answer proof-key records. The `## Boxed answer`
+section is the final answer.
 
 ## Step Context
 
@@ -323,7 +319,6 @@ Use `caveat_flags` instead of prose caveats:
 [missing_force_zero_domain]
 [missing_force_one_domain]
 [missing_follow_domain]
-[source_anchor_count_inconsistency]
 [root_validation_resolves_operand_caveats]
 ```
 
@@ -378,24 +373,17 @@ replay: query_input=11010100
 For composite expressions, prefer substituted source values in the calculation
 cell when the source anchor already contains them.
 
-## Audit Notes
+## Source-Inconsistency Notes
 
-Use structured audit notes when normalization exposes source inconsistencies or
-design risks:
+When a prose summary conflicts with its own preserved evidence table, the
+table-derived symbolic fact is authoritative. The symbolic anchor should record
+the table-derived fact as ordinary proof evidence, for example
+`evidence: inverted_movement(...,matches=5/9)`.
 
-```text
-audit_note:
-  anchor_id: 567e3da4
-  location: Col_2 evidence
-  issue_type: source_anchor_inconsistency
-  observed: top_bit_inversion_table_matches=5/9; natural_prose_claim=6/9
-  exposed_by: symbolic_normalization
-  action: preserve_table_facts; symbolic_table_fact_is_comparator_oracle
-```
-
-When a preserved natural prose summary conflicts with its own preserved evidence
-table, the table-derived symbolic fact is the comparator oracle. The natural
-anchor remains read-only and the audit note keeps the conflict visible.
+Do not keep cleanup history, source-inconsistency notes, audit notes,
+normalization notes, report labels, renderer labels, comparator labels, or
+private provenance inside final CoT anchors. Those details belong in planning or
+report documents only.
 
 ## Banned Proof-Line Payloads
 

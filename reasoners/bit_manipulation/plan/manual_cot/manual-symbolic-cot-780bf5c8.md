@@ -180,8 +180,6 @@ replay: query_input=00100001
 | Col_2 | `NOT(IN)` | `NOT(00100001)` | `11011110` |
 | Col_3 | `AND(Col_1,Col_2)` | `AND(00000000,11011110)` | `00000000` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00000000}

@@ -7,6 +7,6 @@ uv run --frozen pytest reasoners/bit_manipulation/tests/test_reasoning_integrati
 uv run --frozen pytest reasoners/bit_manipulation/tests -q
 ```
 
-Expected RED: classification gate observes the current 23 `None` outputs.
+Expected RED: classification gate observes the current 23 invalid rejected rows.
 
-Expected GREEN: every `None` fixture is deterministically classified and recorded.
+Expected GREEN: every invalid excluded row is deterministically classified and recorded with the input-acceptance exclusion reason.

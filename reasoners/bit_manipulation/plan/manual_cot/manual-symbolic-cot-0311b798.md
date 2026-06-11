@@ -163,8 +163,6 @@ replay: query_input=01100110
 | Col_3 | `ROTL_5(IN)` | `ROTL_5(01100110)` | `11001100` |
 | Col_4 | `MAJ(Col_1,Col_2,Col_3)` | `MAJ(00110000,00000110,11001100)` | `00000100` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00000100}

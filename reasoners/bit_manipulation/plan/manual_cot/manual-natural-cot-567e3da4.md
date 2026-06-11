@@ -14,18 +14,18 @@
 | Row_9 | 01011011 | 00110101 |
 
 ## Query row
-query_input: 01001000
+query_input = `01001000`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+### Step 1
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 Visible wraparound movement: support-row OUT follows a rotate-left-by-4 view of IN on 7 of 9 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the stated offset; `OUT bits` are read from support-row OUT at the checked positions.
 
@@ -45,10 +45,10 @@ The checked offset is +4 with wraparound: IN[b3..b0] lands at OUT[b7..b4], and I
 
 Col_1 = `ROTL_4(IN)`
 
-#### Col_2 evidence
-Visible top-bit inversion: OUT[b7] follows NOT IN[b0] on 6 of 9 support rows.
+#### Checking Col_2
+Visible top-bit inversion: OUT[b7] follows NOT IN[b0] on 5 of 9 support rows.
 
-source: IN. derived check: NOT IN[b0] against support-row OUT[b7]. evidence target: support-row OUT.
+I compare NOT IN[b0] against support-row OUT[b7] against the support-row OUT values.
 
 This table checks movement plus inversion. `source IN positions` map to `checked OUT positions`; `NOT IN bits` are compared with support-row OUT at the checked positions.
 
@@ -64,9 +64,9 @@ This table checks movement plus inversion. `source IN positions` map to `checked
 | Row_8 | b0 | b7 | 0 | 1 | 0 | mismatch |
 | Row_9 | b0 | b7 | 1 | 0 | 0 | match |
 
-Visible fixed-one support inside the low region:
+Weak fixed-one check inside the low region:
 
-fill-effect check: `NOT_SHL_7(IN)` has a low fixed-one region. evidence target: checked support-row OUT positions inside that region.
+I check that `NOT_SHL_7(IN)` has a low fixed-one region against the listed OUT positions inside that region.
 
 This table checks fixed-fill positions. `fixed-effect region` names the operation-implied region; `checked bit positions` names the support-row OUT positions actually checked in that row.
 
@@ -86,9 +86,9 @@ The top offset is +7: IN[b0] lands at OUT[b7] after inversion. This table shows 
 
 Col_2 = `NOT_SHL_7(IN)`
 
-#### Step_1 materialization
+#### Step 1 materialization
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `ROTL_4(IN)` full value | Col_2 = `NOT_SHL_7(IN)` full value |
 | --- | --- | --- |
@@ -102,13 +102,13 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_8 | 01000110 | 11111111 |
 | Row_9 | 10110101 | 01111111 |
 
-### Step_2
-The current visible trace has IN, support-row OUT, query_input, Col_1, and Col_2.
-Operation sources: Col_1, Col_2. OUT is evidence/check data only, not an operation source.
+### Step 2
+At this point the proof has IN, OUT support rows, the query input, Col_1, and Col_2.
+I use Col_1, Col_2 as operation sources and compare candidates against OUT.
 
 AND evidence has two visible domains: when Col_2 is 0, OUT is forced to 0; when Col_2 is 1, OUT follows Col_1.
 
-source condition: Col_2 = `NOT_SHL_7(IN)` is 0. evidence target: support-row OUT.
+I compare the Col_2 = `NOT_SHL_7(IN)` is 0 case against the support-row OUT values.
 
 In each row, `checked bit positions` names one shared bit-position scheme. `Col_2`, `Col_1`, `forced OUT bits`, and `OUT bits` are all read or derived at those same positions.
 
@@ -119,7 +119,7 @@ In each row, `checked bit positions` names one shared bit-position scheme. `Col_
 | Row_4 | b7 | 0 | 0 | 0 | 0 | match |
 | Row_9 | b7 | 0 | 1 | 0 | 0 | match |
 
-source condition: Col_2 = `NOT_SHL_7(IN)` is 1. evidence target: support-row OUT.
+I compare the Col_2 = `NOT_SHL_7(IN)` is 1 case against the support-row OUT values.
 
 In these rows, the checked positions are where Col_2 is 1, so AND should follow Col_1.
 
@@ -135,7 +135,7 @@ In these rows, the checked positions are where Col_2 is 1, so AND should follow 
 | Row_8 | b7..b0 | 11111111 | 01000110 | 01000110 | 01000110 | match |
 | Row_9 | b6..b0 | 1111111 | 0110101 | 0110101 | 0110101 | match |
 
-When Col_2 is 0, OUT is forced to 0. When Col_2 is 1, OUT follows Col_1. That is an AND operation, so materialize:
+When Col_2 is 0, OUT is forced to 0. When Col_2 is 1, OUT follows Col_1. That is an AND operation, so I materialize:
 
 Col_3 = `AND(Col_1,Col_2)`
 
@@ -155,7 +155,7 @@ Materializing Col_3 on the support rows gives:
 
 Col_3 matches support output OUT on every support row.
 
-## Found formula
+## Formula found
 
 Col_1 = `ROTL_4(IN)`
 Col_2 = `NOT_SHL_7(IN)`
@@ -165,7 +165,7 @@ Full formula:
 
 `AND(ROTL_4(IN), NOT_SHL_7(IN))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `01001000`
 
@@ -175,5 +175,5 @@ query_input = `01001000`
 | Col_2 | `NOT_SHL_7(IN)` | `NOT_SHL_7(01001000)` | `11111111` |
 | Col_3 | `AND(Col_1,Col_2)` | `AND(10000100,11111111)` | `10000100` |
 
-## Final answer
+## Boxed answer
 \boxed{10000100}

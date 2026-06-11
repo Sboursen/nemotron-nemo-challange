@@ -199,8 +199,6 @@ replay: query_input=11100100
 | Col_2 | `SHR_4(IN)` | `SHR_4(11100100)` | `00001110` |
 | Col_3 | `XOR(Col_1,Col_2)` | `XOR(00100000,00001110)` | `00101110` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00101110}

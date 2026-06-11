@@ -15,9 +15,9 @@ Non-goals: do not fix renderer discrepancies yet; do not edit manual anchors.
 ## Subagent Instructions
 
 - Work from `references/tonghuikang`.
-- Read manual anchors under `reasoners/bit_manipulation/plan/manual_cot/` but do not modify them.
-- Use `manual-symbolic-cot-*.md` as semantic comparator oracles. Use `manual-natural-cot-*.md` as frozen prose references only.
-- For `567e3da4`, assert the symbolic table-derived `5/9` top-bit inversion fact and preserve the natural prose `6/9` mismatch as an audit-note inconsistency, not as expected renderer behavior.
+- Read manual anchors under `reasoners/bit_manipulation/plan/manual_cot/` but do not modify them unless an explicit contract-normalization or table/prose correction is in scope.
+- Use `manual-symbolic-cot-*.md` as semantic comparator oracles. Use `manual-natural-cot-*.md` as prose references only.
+- For `567e3da4`, assert the symbolic table-derived `5/9` top-bit inversion fact, the fixed-fill `0/9` fact, and the absence of audit/report/provenance/debug/renderer/comparator/source-cleanup metadata in CoT anchors.
 - Start with RED tests showing at least one known WARN fixture fails parity for the expected discrepancy.
 - Prefer semantic assertions over full exact markdown snapshots.
 
@@ -35,7 +35,7 @@ Non-goals: do not fix renderer discrepancies yet; do not edit manual anchors.
 - Tests distinguish final-answer match from deeper manual parity.
 - Tests distinguish derived-column materialization checks from direct support-row `OUT` evidence.
 - Tests distinguish selected-slice intermediate evidence from full-width root validation, especially for `fa3cd146`.
-- Frozen anchors remain unchanged.
+- Anchors remain unchanged except for explicitly scoped contract-normalization or table/prose correction work.
 
 ## Files Likely Touched
 

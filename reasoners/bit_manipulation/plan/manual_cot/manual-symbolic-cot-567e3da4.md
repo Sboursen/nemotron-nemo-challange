@@ -66,13 +66,6 @@ source: IN
 target: OUT
 check: inverted_movement
 read_rule: source_bits_to_target_bits(offset=+7,wraparound=false,inverted=true)
-audit_note:
-  anchor_id: 567e3da4
-  location: Col_2 evidence
-  issue_type: source_anchor_inconsistency
-  observed: top_bit_inversion_table_matches=5/9; natural_prose_claim=6/9
-  exposed_by: symbolic_normalization
-  action: preserve_table_facts; review_before_strict_oracle
 
 | row | fixed-effect region | checked bit positions | expected fill bits | OUT bits | status |
 | --- | --- | --- | --- | --- | --- |
@@ -93,7 +86,7 @@ check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_6..bit_0,checked_positions=visible_table_positions,fill_value=1)
 
 infer: inverted_movement(offset=+7,wraparound=false,support=5/9); fixed_fill(fill_region=bit_6..bit_0,fill_value=1,support=0/9)
-caveat_flags: [weak_support,row_mismatch,composition_masked_fixed_fill,not_standalone_output_proof,source_anchor_count_inconsistency]
+caveat_flags: [weak_support,row_mismatch,composition_masked_fixed_fill,not_standalone_output_proof]
 decision: `NOT_SHL_7(IN)`
 materialize: Col_2 := `NOT_SHL_7(IN)`
 
@@ -190,8 +183,6 @@ replay: query_input=01001000
 | Col_2 | `NOT_SHL_7(IN)` | `NOT_SHL_7(01001000)` | `11111111` |
 | Col_3 | `AND(Col_1,Col_2)` | `AND(10000100,11111111)` | `10000100` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{10000100}

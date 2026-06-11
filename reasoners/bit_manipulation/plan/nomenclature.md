@@ -4,6 +4,8 @@ This document defines the vocabulary for the native bit-manipulation reasoner do
 
 The goal is to avoid overloaded names, especially `target`, and to keep the public proof artifact aligned with the later LLM rewrite layer. The solver may use the known formula privately as a prior, but the public DTO should expose only current visible evidence, current frontier candidates, computation, validation, and materialization.
 
+Phase 13 is the authority for visible-state evidence semantics. Older Phase 1-12 wording that treats pattern evidence as candidate-self evidence is historical only and must not guide public CoT rendering.
+
 ## Core Row Terms
 
 Support row:
@@ -14,9 +16,9 @@ Query row:
 
 The additional row whose answer must be computed. It has known `IN` and unknown `OUT`. When referencing old code, this may be called `query_row` (old target row).
 
-Target input:
+Query input:
 
-The 8-bit `IN` value in the query row. Reserve `target_input` for this value only.
+The 8-bit `IN` value in the query row. Use `query_input` for this value in new public CoT/docs. When referencing old code, this may be called `target_input`.
 
 Gold answer:
 
@@ -34,7 +36,7 @@ The visible `OUT` value on a support row.
 
 Observed output value:
 
-The concrete support-row output value used in validation or explicit support-row `OUT` comparison evidence. Use field names such as `observed_out_value`, `observed_out_slice`, and `observed_out_bit` only when the compared value is support-row `OUT`; ordinary pattern evidence targets the candidate/result value.
+The concrete support-row output value used in visible pattern observations, validation, or explicit support-row `OUT` comparison evidence. Use field names such as `observed_out_value`, `observed_out_slice`, and `observed_out_bit` only when the compared value is support-row `OUT`.
 
 Expected result value:
 
@@ -43,6 +45,18 @@ The value predicted by an operation, relation, or detector pattern on a support 
 Output reference:
 
 The public right-side reference for support-row comparisons. Use `support_output_ref = "OUT"` or `comparison_ref = "OUT"` when the compared value is support-row `OUT`.
+
+Checked OUT positions:
+
+The exact support-row `OUT` bit positions being compared in one CoT evidence row. They come only from visible support-row `OUT`. For contiguous positions, write an inclusive position group such as `b6..b4`; for non-contiguous positions, normalize compactly such as `b7..b5,b3..b2,b0`. Checked OUT positions are evidence/check targets, not operation sources. In table headers, prefer `checked OUT positions` only when they differ from source positions; otherwise use the shared `checked bit positions` column.
+
+Checked bit positions:
+
+The exact bit positions shared by every bit-valued cell in one same-position evidence row. When a table has a `checked bit positions` column, computed-column bit cells and `OUT bits` are all read at those positions. For example, if `checked bit positions = b6..b4,b2..b0`, then `Col_3 bits`, `Col_2 bits`, `NOT Col_2 bits`, and `OUT bits` all use those same positions and must preserve group boundaries with `/`.
+
+Source IN positions:
+
+The `IN` bit positions used as the source side of a Step_1 unary movement check. Use this term when source and checked OUT positions differ, such as `source IN positions = b3..b1` and `checked OUT positions = b6..b4` for a rotate-left-by-3 alignment check.
 
 ## Candidate And Materialization Terms
 
@@ -72,7 +86,61 @@ A public Step_1 unary expression that combines `NOT` with a direct shift or rota
 
 Pattern target:
 
-The candidate/result value being explained by pattern evidence. For Step_1, the pattern target is the unary candidate/result value derived from `IN`. For Step_2+, the pattern target is the composition candidate/result value derived from visible sources. Do not use support-row `OUT` as the default pattern target for intermediate columns.
+The visible public value being compared against visible sources in a visible pattern observation. Valid pattern targets are support-row `OUT`, a prior-step visible `Col_N`, or an explicitly introduced visible public residual/subgoal. The introduced `Col_N`, current `candidate_M`, same-wave candidates, hidden candidate/result values, and `Target_Explaining_Bundle_*` placeholders are not valid public pattern targets.
+
+Step_1 pattern observations compare visible `IN`-derived structure to support-row `OUT` structure or another Phase-13-legal visible target. Step_2+ observations compare already-visible sources such as prior `Col_N` columns against support-row `OUT`, a prior visible column, or an explicit visible public subgoal. Root observations should target support-row `OUT`.
+
+Formula-internal pattern evidence:
+
+Evidence that a computed candidate or column matches the operation expression used to materialize it, such as proving that a computed `SHL_3(IN)` column equals the expected `SHL_3` mapping of `IN`. This evidence is useful for mechanical validation and debug export, but it is not sufficient public CoT justification for introducing the column because it can be candidate-self evidence. In code, current `pattern_evidence` records often have this character.
+
+Public OUT-facing evidence:
+
+Evidence that operation-source-derived bits match visible support-row `OUT` bits at explicit checked positions. This is the evidence a natural public CoT should show before materializing an operation. It must name the operation sources, checked positions, precise bit columns such as `IN bits`, `expected OUT bits`, `forced OUT bits`, `majority OUT bits`, support-row `OUT bits`, and status. Step_1 public OUT-facing evidence compares `IN`-derived movement/fill bits to support-row `OUT`; Step_2+ public OUT-facing evidence compares already-visible `Col_N` source columns to support-row `OUT`.
+
+Candidate-self evidence:
+
+Evidence whose target is the candidate or a synthetic target derived from the same operation being introduced, such as `Target_Explaining_Bundle_*`. Candidate-self evidence can validate internal computation but must not be rendered as the visible reason for a public operation hypothesis.
+
+Unary OUT-facing probe:
+
+A single legal Step_1 comparison between one unary result bit position and support-row `OUT` at the same result position, with the expected bit derived from `IN`, `NOT IN`, or an operation-defined fill value. For example, for `SHL_3(IN)`, the probe `source IN positions = b2`, `checked OUT positions = b5` checks whether `OUT[b5]` follows `IN[b2]` across support rows. Probe records should carry match count, total comparable rows, polarity, mapping kind, and value-diversity metadata.
+
+Unary evidence packet:
+
+A selected group of one or more unary OUT-facing probes rendered as a movement or fixed-fill evidence table. A packet may cover contiguous or grouped checked positions. If the packet is partial, its status must be explicit; the CoT should not phrase partial evidence as a completed proof of the unary column.
+
+Evidence-selection policy:
+
+The deterministic rule for choosing which public OUT-facing evidence packet to show when many legal probes exist. For unary Step_1 evidence, prefer higher match count, more support-row coverage, clearer polarity, non-coincidental value diversity, and table readability. Do not choose a probe solely from the shift amount. For example, if `SHL_3(IN)` has a 7/7 visible probe at `OUT[b5] <= IN[b2]`, the renderer should not hard-code a weaker 6/7 probe at `OUT[b4] <= IN[b1]`.
+
+Weak visible support:
+
+Public OUT-facing evidence that is legal but incomplete, ambiguous, or polarity-weak, such as a best unary rotate probe with only 6/7 matching support rows. Weak visible support may justify a tentative operation hypothesis or an alignment-only statement, but it should be paired with later operation/root validation before the CoT claims the full formula is established.
+
+Partial visible support:
+
+Public OUT-facing evidence that shows a real visible clue for an operand but does not establish the whole operation by itself. Partial visible support must keep mismatch rows, support ratios, missing domains, and masked rows visible. It may justify introducing a materialized operand only as a structured operand for later or subsequent composition evidence, not as standalone proof of the Step_1 operation.
+
+Materialize-for-later wording:
+
+The approved CoT prose stance for weak, partial, alignment-only, polarity-inverted, or composition-masked Step_1 evidence. The prose states exactly what the visible facts show, avoids overclaiming, and then materializes the column because a later or subsequent composition step can test that operand's role. It should use phrases such as `materialized operand`, `partial visible support`, `visible clue`, `the table does not establish the whole operation by itself`, and `later composition evidence can test this operand's role`.
+
+Composition-complementary evidence:
+
+Later or subsequent composition evidence that makes an earlier materialized operand's role evident, for example an `AND` force-zero/follow table explaining why a Step_1 `SHR_7(IN)` movement check had mismatch rows. This evidence may explain complementarity or masked rows only from facts already shown in the evidence tables. It must not introduce extra calculations or retroactively turn partial Step_1 support into standalone proof.
+
+Materialized operand:
+
+A public `Col_N` introduced after visible evidence as a structured operand for later formula construction. When Step_1 support is partial, weak, or masked, calling the column a materialized operand clarifies that the renderer is preserving a useful operand for later composition testing rather than claiming support-row `OUT` independently proves the unary operation.
+
+Operation source:
+
+A value that may be used as an operand when computing a new `Col_N`. Valid operation sources are `IN` and previously materialized public `Col_N` columns visible before the current step. Support-row `OUT` is never an operation source; it is only evidence/check data.
+
+Evidence target:
+
+The visible value being compared against operation-source-derived bits in an evidence table. For most public CoT evidence this is support-row `OUT`. Evidence targets explain why an operation is useful; they are not formula operands.
 
 Unary bit mapping:
 
@@ -89,6 +157,14 @@ The support-level decision about whether a pattern record has enough applicable 
 Required branch coverage:
 
 The set of operation-specific branches needed for direct primary support. For example, `XOR`, `AND`, and `OR` need both condition-zero and condition-one behavioral branches represented for a direct bundle.
+
+Consensus pattern:
+
+The `MAJ` composition evidence family. It checks that the visible result bit is the majority value of three source-column bit values at the same checked bit positions. In public CoT tables, render it with three expression-bearing source-column headers, `majority OUT bits`, `OUT bits`, and `status`.
+
+Selector split pattern:
+
+The `CHOICE` composition evidence family. It checks that a selector source chooses between true-operand and false-operand bit values at shared checked bit positions. In public CoT tables, render it with selector bits, true operand bits, false operand bits, selected operand bits, `OUT bits`, and `status`.
 
 Coincidental constant:
 
@@ -108,7 +184,7 @@ The exhaustive per-row, per-bit mechanical calculation for a materialized candid
 
 Pattern evidence view:
 
-A compact public evidence view over the computation matrix. It may use slices, summaries, coverage counts, and exception bit records instead of duplicating every covered row/bit calculation.
+A compact public evidence view over Phase-13-visible observations and validation. It may use slices, selected row/bit records, support levels, and omission metadata instead of duplicating every covered row/bit calculation. It must be derived from the visible trace before the operation hypothesis is introduced, so it must not compare visible sources to hidden candidate/result values or same-wave `Col_N` values.
 
 Rewrite evidence view:
 
@@ -124,7 +200,7 @@ A downstream adapter that consumes `BitRewriteInput` and returns CoT markdown te
 
 CoT:
 
-The final markdown chain-of-thought style training target for SFT. It is rendered from `BitRewriteInput` and should mimic the public reasoning trace followed by the solver: initial truth table with only prompt-visible `IN` and `OUT`, step-local pattern observations, candidate introduction, evidence-based materialization decisions, materialized truth tables, root validation, target evaluation, and exactly one boxed answer. It is not a DTO, not a debug artifact, and not an audit transcript. It must not include problem ids, hidden answers, artifact metadata, private formula provenance, raw DTO/evidence ids, or private/debug-only identifiers. It may use local public reasoning names such as `Step 1`, `Candidate 1`, and `Col_1` when those names are introduced inside the CoT.
+The final markdown chain-of-thought style training target for SFT. It is rendered from `BitRewriteInput` and should mimic the public reasoning trace followed by the solver: initial truth table with only prompt-visible `IN` and `OUT`, step-local visible observations, operation hypotheses, evidence-based materialization decisions, materialized truth tables, operation-pattern validation, root validation, formula replay on `query_input`, and exactly one boxed answer. It is not a DTO, not a debug artifact, and not an audit transcript. It must not include problem ids, hidden answers, artifact metadata, private formula provenance, raw DTO/evidence ids, or private/debug-only identifiers. It may use local public reasoning names such as `Step 1`, `Candidate 1`, and `Col_1` when those names are introduced inside the CoT.
 
 CoT evidence packet:
 
@@ -136,7 +212,7 @@ The presentation mapping from DTO/internal refs to local CoT names. For example,
 
 Deterministic fallback CoT:
 
-Mechanical fallback CoT rendered from `BitRewriteInput` when optional LLM rewrite is disabled, unavailable, or invalid. It should list the initial prompt-visible truth table, step-local evidence packets, candidates, materialization reasons, materialized truth tables, root final path, target evaluation, and exactly one boxed answer. It must not introduce facts absent from `BitRewriteInput` and must not expose private/debug data.
+Mechanical fallback CoT rendered from `BitRewriteInput` when optional LLM rewrite is disabled, unavailable, or invalid. It should list the initial prompt-visible truth table, step-local visible-observation evidence packets, operation hypotheses, materialization reasons, materialized truth tables, root final path, formula replay on `query_input`, and exactly one boxed answer. It must not introduce facts absent from `BitRewriteInput` and must not expose private/debug data.
 
 Locked final answer:
 
@@ -156,7 +232,7 @@ A deterministic maximum on compact evidence records, such as `MAX_PATTERN_SLICES
 
 Local structural evidence:
 
-Public candidate-internal validation evidence derived from a computed candidate/column matrix. It describes facts such as constant slices, sparse slices, dense slices, stable low-cardinality slices, and concentrated one/zero support regions. It must not compare the candidate to support-row `OUT`; any `OUT` relationship belongs to comparison evidence.
+Candidate-internal or post-materialization validation evidence derived from a computed candidate/column matrix. It describes facts such as constant slices, sparse slices, dense slices, stable low-cardinality slices, and concentrated one/zero support regions. It is not Phase-13 visible pattern evidence unless it is derived from an already visible public value before the next operation is introduced. It must not be rendered as the public reason for introducing the same candidate/column.
 
 Column comparison:
 
@@ -204,7 +280,7 @@ The deterministic maximum number of `CompositionEvidence` records emitted for a 
 
 Visible trace:
 
-The public table available before a step. It includes support-row `IN`, support-row `OUT`, query-row `target_input`, and all previously materialized public `Col_N` columns. `IN` is always visible. Same-wave candidates are not visible public columns until materialization completes at the end of the step.
+The public table available before a step. It includes support-row `IN`, support-row `OUT`, query-row `query_input`, and all previously materialized public `Col_N` columns. `IN` is always visible. Same-wave candidates are not visible public columns until materialization completes at the end of the step.
 
 Frontier candidate:
 
@@ -288,14 +364,110 @@ The DTO must expose only current-step visible trace facts, frontier candidates, 
 
 Public rewrite stance:
 
-The later LLM rewrite layer should be able to describe the proof as step-by-step public solver reasoning from visible evidence. The CoT should show the solver-like progression from the prompt truth table through observations, candidates, materialization, updated truth tables, validation, and target evaluation. The DTO must not force rewrite language that sounds like formula lookahead, private planning, hidden-answer checking, or rejected off-formula search.
+The later LLM rewrite layer should be able to describe the proof as step-by-step public solver reasoning from visible evidence. The CoT should show the solver-like progression from the prompt truth table through visible observations, operation hypotheses, materialization, updated truth tables, validation, and formula replay on `query_input`. The DTO must not force rewrite language that sounds like formula lookahead, private planning, hidden-answer checking, candidate-self evidence, or rejected off-formula search.
+
+## CoT Table Presentation Terms
+
+Evidence slice:
+
+A normalized public bit-position label used in CoT evidence tables. Prefer the newer term `bit positions` in headers, but `slice` remains acceptable in prose when discussing contiguous or grouped positions. Prefer compact inclusive ranges whenever bits are contiguous: write `b7..b5,b3..b2,b0`, not `b7,b6,b5,b3,b2,b0`. A single bit is still a one-bit slice, such as `b1`.
+
+Checked positions:
+
+The exact positions checked in a single evidence table row. Prefer `checked bit positions` when all bit-valued cells share one position scheme. Use `checked OUT positions` only when a Step_1 movement table also has separate `source IN positions`. Do not use a bare `slice` header in CoT tables because it is ambiguous. For non-contiguous checked positions, each displayed bit cell must preserve the same group boundaries as the normalized position label using `/`, such as `b6..b4,b2..b0` with bits `001 / 011`. Do not call these positions a projection in CoT prose; explain the check source and OUT target instead.
+
+Fixed-effect region:
+
+A contiguous region that an operation defines mechanically, such as the `b6..b0` one-fill region created by `NOT_SHL_7(IN)`. A CoT table may check only a subset of positions from that region when the visible OUT evidence is partial. In that case, show both the fixed-effect region and `checked bit positions` so the reader can see where the expected fill bits came from.
+
+Evidence bits:
+
+The binary bits shown for an evidence row's positions. Use `bits`, not `value`, in CoT evidence table headers. Prefer precise headers such as `IN bits`, `NOT IN bits`, `expected OUT bits`, `forced OUT bits`, `NOT Col_2 bits`, and `OUT bits`. Avoid bare `derived bits`, `expected bits`, or `forced bits` because they hide what the bits are derived from or expected to match.
+
+Canonical CoT evidence table order:
+
+Same-position evidence tables should use this order:
+
+```md
+| row | checked bit positions | expression-bearing source / condition columns... | expected / forced / derived OUT bits | OUT bits | status |
+```
+
+Movement evidence tables should use this order:
+
+```md
+| row | source IN positions | checked OUT positions | IN bits | optional derived bit-value columns such as NOT IN bits | OUT bits | status |
+```
+
+Materialization and root-validation tables are full-value tables, not evidence-slice tables. They should use expression-bearing headers such as:
+
+```md
+| row | Col_4 = `XOR(Col_2,Col_3)` full value |
+| row | Col_5 = `OR(Col_1,Col_4)` full value | OUT full value | status |
+```
+
+All support-output bit-value columns should appear immediately before `status`. Do not put `OUT bits` before source, condition, expected, forced, or derived bit columns.
+
+Same-position evidence table:
+
+A CoT evidence table where all bit-valued cells in a row are read at the same bit positions. It must have `checked bit positions` immediately after `row`. Step_2+ `XOR`/`AND`/`OR` composition tables and fixed-fill checks use this schema.
+
+Movement evidence table:
+
+A CoT evidence table where source positions differ from checked OUT positions. It must have both `source IN positions` and `checked OUT positions` immediately after `row`. Step_1 shift and rotate evidence uses this schema.
+
+Full-value table:
+
+A CoT table that shows complete 8-bit values, not selected evidence positions. Materialization tables and root validation tables use full-value headers. Formula replay also shows full query-row values via `column`, `expression`, `calculation`, and `value`.
+
+Formula Search:
+
+The public CoT section where visible observations, operation hypotheses, materializations, and validation evidence are shown. Use `## Formula Search`, not `## Reasoning`, so the section describes the solver's visible formula search rather than a generic report or hidden chain.
+
+Evidence table legend:
+
+A compact line immediately before every CoT evidence table that binds table columns to their public expressions and roles. For example: `source: Col_2 = ROTL_3(IN); condition: Col_3 = NOT_SHL_7(IN); evidence target: support-row OUT; OUT is not an operation source.` This avoids wide headers while keeping the proof self-contained.
+
+Expression-bearing table:
+
+Any CoT table that references a computed result column must expose the expression either in the table header, such as ``Col_4 = `XOR(Col_2,Col_3)` bits``, or in the immediately preceding legend. For the natural fallback CoT, prefer expression-bearing headers for Step_2+ composition evidence and always use expression-bearing headers for materialization/root full-value tables. Legends still name source and condition roles so the proof remains readable even with wide headers.
+
+Step_2+ composition table headers:
+
+Expression-bearing headers are preferred for public composition evidence. Examples:
+
+```md
+| row | checked bit positions | Col_3 = `NOT_SHL_7(IN)` bits | Col_2 = `ROTL_3(IN)` bits | NOT Col_2 bits | OUT bits | status |
+| row | checked bit positions | Col_4 = `XOR(Col_2,Col_3)` bits | Col_1 = `SHR_4(IN)` bits | forced OUT bits | OUT bits | status |
+| row | checked bit positions | Col_1 = `SHL_3(IN)` bits | Col_2 = `SHR_4(IN)` bits | Col_3 = `ROTL_5(IN)` bits | majority OUT bits | OUT bits | status |
+```
+
+Step_1 unary movement headers:
+
+Before materialization, Step_1 movement evidence should use raw `IN` headers rather than naming the future `Col_N` in the table. Examples:
+
+```md
+| row | source IN positions | checked OUT positions | IN bits | OUT bits | status |
+| row | source IN positions | checked OUT positions | IN bits | NOT IN bits | OUT bits | status |
+```
+
+Polarity-aware alignment:
+
+When support-row OUT follows `NOT IN` at a moved slice, that table proves the offset/alignment but not the non-inverted polarity of a planned `ROTL_n(IN)` source by itself. The CoT should state that the table fixes alignment only, then materialize the aligned source for the next visible operation check.
+
+Renderer-ready visible observation:
+
+A public evidence object with enough row/position/bit data to render one of the approved CoT table schemas without inventing extra arithmetic in the renderer. For Step_1 unary movement, it must include source `IN` positions, checked `OUT` positions, `IN bits`, optional derived bit-value columns such as `NOT IN bits`, `OUT bits`, and status. For Step_2+ composition, it must include checked bit positions, expression-bearing source/condition columns, expected/forced/majority/selected operand bit columns, `OUT bits`, and status.
+
+Formula replay:
+
+The final deterministic recomputation of the found formula on `query_input`, shown after `## Found formula` and before `## Boxed answer`. The table should use columns `column`, `expression`, `calculation`, and `value`.
 
 ## Preferred Field Names
 
 Use these names in new DTO sketches:
 
 - `query_row`, not `target_row`
-- `target_input`, only for the query row `IN` value
+- `query_input`, not `target_input` in new public CoT/docs; old code may still expose `target_input`
 - `computed_query_value`, not `target_value`
 - `query_row_computed`, not `target_row_computed`
 - `query_row_index`, not `target_row_index`
@@ -314,13 +486,29 @@ Use these names in new DTO sketches:
 - `BitRewriteInput`, not `GroundedProblemSummary`, for the new rewrite-facing structured payload
 - `CoT`, not generic markdown output, for the final SFT training target
 - `CoT evidence packet`, not prose explanation field, for rewrite-facing evidence semantics
+- `formula-internal pattern evidence`, not public visible evidence, when a record proves only that a candidate matches its own expression
+- `public OUT-facing evidence`, not candidate-self evidence, for visible support-output justification before materialization
+- `unary OUT-facing probe`, not hard-coded shift bit, for a single candidate movement/fill check against support-row `OUT`
+- `evidence-selection policy`, not renderer regex choice, for choosing displayed checked positions
+- `renderer-ready visible observation`, not summary-only observation id, for evidence objects that can become CoT tables
 - `deterministic fallback CoT`, not fallback invented reasoning or generic audit markdown, for the non-LLM renderer output
+- `formula replay`, not `target formula replay` or `target evaluation`, for the final query-row recomputation section
+- `source IN positions` / `checked OUT positions` / `IN bits`, not `source slice` / `source bit` / `source value`, in Step_1 movement evidence table headers
+- `checked bit positions`, not `checked OUT slice`, when all bit-valued cells in an evidence row share the same positions
+- `OUT bits`, not `OUT slice`, `OUT bit`, or `OUT value`, in evidence table headers
+- `expected OUT bits` and `forced OUT bits`, not bare `expected bits` or `forced bits`, in composition evidence table headers
+- `majority OUT bits`, not bare `majority bits`, for `MAJ` composition evidence derived from source columns and checked against support-row `OUT`
+- `selected operand bits`, not `selected source bits`, for `CHOICE` composition evidence when the selected value is a derived operand column in the table
+- expression-bearing `Col_N = expression` headers for Step_2+ composition evidence and all materialization/root full-value tables
+- `full value`, not `bits`, for complete 8-bit materialization/root-validation table headers
+- `## Formula Search`, not `## Reasoning`, for the main evidence-and-materialization CoT section
 
 ## Forbidden Public DTO Language
 
 Avoid these in new public DTO fields and rewrite-facing documentation:
 
 - `target_column_id`
+- `target_input` in new public CoT/docs; use `query_input`
 - `observed_target_value`
 - `expected_target_value`
 - `target_value` when it means a computed query-row value
@@ -349,17 +537,17 @@ Pattern evidence:
 
 ```text
 row_id = Row_2
-subject_ref = candidate_1
-source_values = {Col_1: 10110000, Col_2: 00110011}
-pattern_target_ref = candidate_1
-target_result_value = 10011111
-expected_result_value = 10011111
+visible_sources = {IN: 00101100}
+pattern_target_ref = OUT
+observed_out_bit = 1
+expected_from_visible_source = 1
+relation = shifted_bit_equality
 ```
 
 Query-row computation:
 
 ```text
-query_row.input = target_input
+query_row.input = query_input
 subject_ref = candidate_1
 source_values = {Col_1: 01000000, Col_2: 11110000}
 computed_query_value = 10110000

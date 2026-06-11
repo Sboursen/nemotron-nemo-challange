@@ -256,8 +256,6 @@ replay: query_input=11010100
 | Col_4 | `XOR(Col_2,Col_3)` | `XOR(10100110,11111111)` | `01011001` |
 | Col_5 | `OR(Col_1,Col_4)` | `OR(00001101,01011001)` | `01011101` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{01011101}

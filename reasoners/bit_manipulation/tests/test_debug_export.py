@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ from .fixtures import (
     problem_from_fixture_payload,
 )
 from .test_public_api import EXPECTED_TARGET_ANSWERS
+from .test_public_api import FORBIDDEN_OLD_PUBLIC_COT_TERMS
 
 
 ARTIFACT_ROOT = Path("artifacts")
@@ -274,7 +274,7 @@ def test_0ec17d2e_step_4_exports_phase_13_separated_artifacts(
     )
 
 
-def test_01e395d0_rendered_cot_links_candidate_1_to_prior_visible_observation() -> None:
+def test_01e395d0_rendered_cot_uses_compact_public_evidence() -> None:
     fixture_id = "01e395d0"
     artifact_root = (
         Path(__file__).resolve().parents[1]
@@ -290,39 +290,23 @@ def test_01e395d0_rendered_cot_links_candidate_1_to_prior_visible_observation() 
 
     assert status["status"] == "solved"
     rendered = (artifact_root / "public" / fixture_id / "rendered_cot.md").read_text()
-    errors: list[str] = []
-    observations_heading = "### Visible Observations From Visible Trace"
-    candidate_match = re.search(r"Candidate[_ ]1[^\n]*Col_1[^\n]*SHR_4\(IN\)", rendered)
+    step_1 = rendered[rendered.index("### Step_1") : rendered.index("### Step_2")]
 
-    if observations_heading not in rendered:
-        errors.append(
-            "rendered markdown must contain Step 1 visible observations heading"
-        )
-    if candidate_match is None:
-        errors.append("rendered markdown must contain Candidate 1 Col_1 = SHR_4(IN)")
-    if observations_heading in rendered and candidate_match is not None:
-        assert rendered.index(observations_heading) < candidate_match.start(), (
-            "Step 1 visible observations must appear before Candidate 1 is explained"
-        )
-
-    candidate_section = (
-        _candidate_section(rendered, candidate_match.start())
-        if candidate_match is not None
-        else ""
-    )
-    for required in ("IO_VPO_4", "shifted_bit_equality"):
-        if required not in candidate_section:
-            errors.append(f"Candidate 1 must link to visible observation {required}")
-    for forbidden in ("constant_region", "VPO_1_1", "VPO_1_2"):
-        if forbidden in candidate_section:
-            errors.append(
-                f"Candidate 1 must not use {forbidden} as linked visible proof"
-            )
-
-    assert not errors, "; ".join(errors)
+    assert "Col_1 = `SHR_4(IN)`" in step_1
+    assert "Col_2 = `ROTL_3(IN)`" in step_1
+    assert "Col_3 = `NOT_SHL_7(IN)`" in step_1
+    assert "OUT is check data only, not an operation source." in rendered
+    for forbidden in (
+        "### Visible Observations From Visible Trace",
+        "Candidate 1",
+        "IO_VPO_4",
+        "VPO_1_1",
+        "constant_region",
+    ):
+        assert forbidden not in rendered
 
 
-def test_01e395d0_rendered_cot_starts_with_visible_observation_row_table() -> None:
+def test_01e395d0_rendered_cot_has_compact_composition_tables() -> None:
     fixture_id = "01e395d0"
     artifact_root = (
         Path(__file__).resolve().parents[1]
@@ -338,44 +322,25 @@ def test_01e395d0_rendered_cot_starts_with_visible_observation_row_table() -> No
 
     assert status["status"] == "solved"
     rendered = (artifact_root / "public" / fixture_id / "rendered_cot.md").read_text()
-    observations_heading = "### Visible Observations From Visible Trace"
-    candidate_heading = "#### Candidate 1"
-    assert observations_heading in rendered
-    assert candidate_heading in rendered
+    step_2 = rendered[rendered.index("### Step_2") : rendered.index("### Step_3")]
+    step_3 = rendered[rendered.index("### Step_3") : rendered.index("## Found formula")]
 
-    visible_observations = rendered[
-        rendered.index(observations_heading) : rendered.index(candidate_heading)
-    ]
-    for forbidden in (
-        "Visible pattern observations:",
-        "Pattern bundle",
-        "constant_region",
-        "VPO_1_1",
-        "VPO_1_2",
-    ):
-        assert forbidden not in visible_observations
-
-    io_vpo_4_match = re.search(
-        r"IO_VPO_4(?P<block>.*?)(?=\n(?:#+\s+|IO_VPO_\d+|#### Candidate 1)|\Z)",
-        visible_observations,
-        flags=re.DOTALL,
-    )
-    assert io_vpo_4_match is not None
-    io_vpo_4 = "IO_VPO_4" + io_vpo_4_match.group("block")
-    assert "shifted_bit_equality" in io_vpo_4
-    for row_number in range(1, 9):
-        assert f"Row_{row_number}" in io_vpo_4
-    assert "Support status: partial (7/8)" in io_vpo_4
-    for row_id in ("Row_1", "Row_2", "Row_8"):
-        assert re.search(
-            rf"{row_id}[^\n]*match/true", io_vpo_4, flags=re.IGNORECASE
-        )
-    assert re.search(r"Row_3[^\n]*mismatch/false", io_vpo_4, flags=re.IGNORECASE)
+    assert "Rule: XOR follow domain" in step_2
+    assert "Rule: XOR invert domain" in step_2
     assert (
-        "- IO_VPO_7 | inverted_shifted_bit_equality | Col_3 = NOT_SHL_7(IN)"
-        in visible_observations
+        "| Row_2 | b7..b0 | 11111111 | 01100001 | 10011110 | 10011110 | match |"
+        in step_2
     )
-    assert "Support status: partial (0/0)" not in visible_observations
+    assert "| row | Col_4 = `XOR(Col_2,Col_3)` full value |" in step_2
+    assert "OUT full value" not in step_2
+    assert "Rule: OR follow domain" in step_3
+    assert "Rule: OR force-one domain" in step_3
+    assert (
+        "| row | Col_5 = `OR(Col_1,Col_4)` full value | OUT full value | status |"
+        in step_3
+    )
+    assert "Root check: Col_5 matches OUT on all support rows." in step_3
+    assert "## Composition observations" not in rendered
 
 
 def test_skipped_debug_export_writes_private_failure_but_no_public_proof(
@@ -433,6 +398,9 @@ def test_required_fixture_sweep_exports_separated_public_private_artifacts(
     assert (ARTIFACT_ROOT / "public" / fixture_id / "bit_proof_dto.json").is_file()
     assert (ARTIFACT_ROOT / "public" / fixture_id / "rewrite_input.json").is_file()
     assert (ARTIFACT_ROOT / "private" / fixture_id / "solver_debug.json").is_file()
+    rendered = (ARTIFACT_ROOT / "public" / fixture_id / "rendered_cot.md").read_text()
+    for forbidden in FORBIDDEN_OLD_PUBLIC_COT_TERMS:
+        assert forbidden not in rendered
     assert (
         status["boxed_final_answer"]
         == f"\\boxed{{{EXPECTED_TARGET_ANSWERS[fixture_id]}}}"
@@ -494,15 +462,6 @@ def _contains_private_dto(value: Any) -> bool:
     if isinstance(value, list):
         return any(_contains_private_dto(child) for child in value)
     return False
-
-
-def _candidate_section(rendered: str, start: int) -> str:
-    next_candidate = re.search(
-        r"\n(?:[-*] |#+\s*)?Candidate[_ ]\d+", rendered[start + 1 :]
-    )
-    if next_candidate is None:
-        return rendered[start:]
-    return rendered[start : start + 1 + next_candidate.start()]
 
 
 def _all_keys(value: Any) -> set[str]:

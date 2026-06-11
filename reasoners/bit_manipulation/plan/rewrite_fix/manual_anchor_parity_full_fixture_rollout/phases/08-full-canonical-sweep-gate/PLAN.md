@@ -4,31 +4,33 @@ Status: `ready-for-agent`
 
 ## Goal
 
-Add and pass the final canonical sweep gate requiring `1602/1602` rendered public outputs and strict public-output invariants.
+Add and pass the final accepted-fixture sweep gate requiring every validated-correct accepted canonical fixture to render with strict public-output invariants, while reporting the 23 invalid excluded rows separately.
 
 ## Scope And Non-Goals
 
-Scope: full canonical sweep test/gate, invariant reporting, and minimal final fixes.
+Scope: full accepted-fixture sweep test/gate, invariant reporting, excluded-row reporting, and minimal final fixes.
 
-Non-goals: do not loosen validation to pass; do not hide `None` outputs as `rule_unknown`; do not reintroduce old public report/debug behavior.
+Non-goals: do not loosen validation to pass; do not hide accepted-fixture `None` outputs as `rule_unknown`; do not count invalid rows as accepted fixtures; do not reintroduce old public report/debug behavior.
 
 ## Subagent Instructions
 
-- Start from a full sweep gate that fails unless every canonical fixture renders.
-- Require no `None`, no boxed mismatches, no multibox outputs, no validation errors, and no old report/debug public terms.
+- Start from a full sweep gate that fails unless every validated-correct accepted canonical fixture renders.
+- Require no accepted-fixture `None`, no boxed mismatches, no multibox outputs, no validation errors, and no old report/debug public terms.
+- Require the 23 invalid excluded rows to be reported separately from active rendered metrics.
 - Keep the sweep deterministic and actionable on failure.
 
 ## TDD Checklist
 
-- RED: full sweep gate fails if any `None` or invariant violation remains.
-- GREEN: full sweep reports `1602/1602` rendered and zero violations.
+- RED: full sweep gate fails if any accepted fixture returns `None` or any invariant violation remains.
+- GREEN: full sweep reports all validated-correct accepted fixtures rendered, 23 invalid rows excluded, and zero violations.
 - REFACTOR: keep reporting concise and stable.
 
 ## Acceptance Criteria
 
-- Canonical total: `1602`.
-- Rendered public outputs: `1602`.
-- `None` outputs: `0`.
+- Active target: all validated-correct accepted canonical fixtures.
+- Excluded invalid rows: `23`.
+- Accepted-fixture rendered public outputs: all active target rows.
+- Accepted-fixture `None` outputs: `0`.
 - Boxed mismatches: `0`.
 - Multibox outputs: `0`.
 - Validation errors: `0`.
@@ -43,4 +45,4 @@ Non-goals: do not loosen validation to pass; do not hide `None` outputs as `rule
 
 ## Orchestrator Verification
 
-Run full canonical sweep gate, all-anchor comparator, fallback render tests, disclosure tests, formula replay tests, and full bit-manipulation suite. Record final metrics in root `EXECUTION.md`.
+Run full accepted-fixture sweep gate, all-anchor comparator, fallback render tests, disclosure tests, formula replay tests, and full bit-manipulation suite. Record final accepted-target and excluded-row metrics in root `EXECUTION.md`.

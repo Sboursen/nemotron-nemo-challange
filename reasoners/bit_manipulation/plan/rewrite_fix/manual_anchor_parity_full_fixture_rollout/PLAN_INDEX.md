@@ -2,7 +2,7 @@
 
 Plan root: `reasoners/bit_manipulation/plan/rewrite_fix/manual_anchor_parity_full_fixture_rollout/`
 
-Purpose: eliminate rendered-vs-manual CoT discrepancies and move canonical public rendering from `1579/1602` to `1602/1602`, using sequential TDD vertical slices.
+Purpose: eliminate rendered-vs-manual CoT discrepancies and render every validated-correct accepted canonical bit-manipulation fixture, using sequential TDD vertical slices. The 23 rows with `validated_correct=false` and `correct=false` are excluded from the active rendered target.
 
 Source docs reviewed:
 
@@ -14,7 +14,7 @@ Source docs reviewed:
 - `reasoners/bit_manipulation/plan/rewrite_fix/compact_natural_renderer_rollout/EXECUTION.md`
 - Prior rollout phase docs under `compact_natural_renderer_rollout/phases/`
 
-Frozen anchor rule: files under `reasoners/bit_manipulation/plan/manual_cot/` are read-only manual CoT anchors. Subagents may read them for behavior, structure, evidence boundaries, status wording, and formula replay shape, but must not edit them.
+Manual anchor rule: files under `reasoners/bit_manipulation/plan/manual_cot/` are behavioral anchors. Subagents may read them for behavior, structure, evidence boundaries, status wording, and formula replay shape. Do not edit them casually; explicit contract-normalization or table/prose corrections must be documented.
 
 Phase sequence:
 
@@ -25,8 +25,8 @@ Phase sequence:
 | `03-composite-replay-source-substitution` | `ready-for-agent` | Render formula replay calculations with substituted source values while preserving duplicate rows and order. |
 | `04-anchor-specific-caveat-wording` | `ready-for-agent` | Preserve anchor-specific weak/partial/fill/alignment/polarity caveats instead of generic limited wording. |
 | `05-all-anchor-semantic-comparator` | `ready-for-agent` | Add final all-anchor semantic comparator and gate all 11 manual fixtures. |
-| `06-classify-none-fixtures` | `ready-for-agent` | Classify the 23 canonical `None` fixture ids by unsupported family and public DTO/rendering gap. |
-| `07-unsupported-family-public-dto-renderer-support` | `ready-for-agent` | Implement missing fixture families through public DTO plus compact natural renderer support. |
-| `08-full-canonical-sweep-gate` | `ready-for-agent` | Gate full canonical sweep at `1602/1602` rendered public outputs with strict invariants. |
+| `06-classify-none-fixtures` | `ready-for-agent` | Confirm and lock the 23 invalid excluded rows rejected by input acceptance. |
+| `07-invalid-fixture-exclusion-target-policy` | `ready-for-agent` | Enforce invalid-row exclusion and active sweep target selection for validated-correct accepted rows. |
+| `08-full-canonical-sweep-gate` | `ready-for-agent` | Gate all validated-correct accepted canonical fixtures with strict invariants. |
 
 Execution rule: one implementation subagent at a time, in phase order, with TDD RED/GREEN/REFACTOR verification before advancing. No parallel subagents. Old public report/debug behavior must not be reintroduced.

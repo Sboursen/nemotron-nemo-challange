@@ -15,20 +15,20 @@
 
 ## Query row
 
-query_input: 00111000
+query_input = `00111000`
 
-## Formula Search
+## Finding the formula
 
-### Step_1
+### Step 1
 
-The current visible trace has IN, support-row OUT, and query_input.
-Operation source: IN. OUT is evidence/check data only, not an operation source.
+We are given input/output support rows and a query input.
+I use IN as the operation source and compare candidates against OUT.
 
-#### Col_1 evidence
+#### Checking Col_1
 
 Visible inverted-rotate clue: one polarity-aware movement check for `NOT_ROTL_4(IN)` matches 6 of 8 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 This table checks a movement-plus-inversion relation. `source IN positions` and `checked OUT positions` are different bit-position schemes linked by the rotate offset; `NOT IN bits` are derived from IN at the source position.
 
@@ -47,11 +47,11 @@ These visible rows are not enough to establish the whole operation by themselves
 
 Col_1 = `NOT_ROTL_4(IN)`
 
-#### Col_2 evidence
+#### Checking Col_2
 
 Visible rotate clue: a wraparound bit for `ROTL_1(IN)` matches 6 of 8 support rows.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 | row | source IN positions | checked OUT positions | IN bits | OUT bits | status |
 | --- | --- | --- | --- | --- | --- |
@@ -68,11 +68,11 @@ These visible rows are not enough to establish the whole operation by themselves
 
 Col_2 = `ROTL_1(IN)`
 
-#### Col_3 evidence
+#### Checking Col_3
 
 Visible inverted-shift clue: `NOT_SHR_3(IN)` has weak evidence before the composition is known. Its high fill-one positions are only partially visible in OUT, and a moved inverted low bit is weaker still.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 Fixed-fill subcheck for b7:
 
@@ -104,11 +104,11 @@ This table shows only partial visible support: 5/8 for the fill bit and 4/8 for 
 
 Col_3 = `NOT_SHR_3(IN)`
 
-#### Col_4 evidence
+#### Checking Col_4
 
 Visible shift clue: `SHL_1(IN)` has a partial moved-bit check, while its fill-zero b0 is mostly hidden by later composition.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 Moved-bit subcheck:
 
@@ -140,11 +140,11 @@ This table shows only partial visible support: 5/8 for the moved bit and 2/8 for
 
 Col_4 = `SHL_1(IN)`
 
-#### Col_5 evidence
+#### Checking Col_5
 
 Visible shift clue: `SHR_3(IN)` has a stronger fixed-fill clue and a partial moved-bit clue.
 
-source: IN. evidence target: support-row OUT.
+I compare this candidate from IN against the support-row OUT values.
 
 Fixed-fill subcheck:
 
@@ -176,7 +176,7 @@ This table shows partial visible support: 7/8 for the fill bit and 6/8 for the m
 
 Col_5 = `SHR_3(IN)`
 
-Materializing the Step_1 columns on the support rows gives:
+Materializing the Step 1 columns on the support rows gives:
 
 | row | Col_1 = `NOT_ROTL_4(IN)` full value | Col_2 = `ROTL_1(IN)` full value | Col_3 = `NOT_SHR_3(IN)` full value | Col_4 = `SHL_1(IN)` full value | Col_5 = `SHR_3(IN)` full value |
 | --- | --- | --- | --- | --- | --- |
@@ -189,16 +189,16 @@ Materializing the Step_1 columns on the support rows gives:
 | Row_7 | 10110010 | 10101001 | 11100101 | 10101000 | 00011010 |
 | Row_8 | 10010101 | 01001101 | 11101011 | 01001100 | 00010100 |
 
-### Step_2
+### Step 2
 
-The current visible trace has IN, support-row OUT, query_input, and Col_1 through Col_5.
-Operation sources: Col_2, Col_3, Col_4, Col_5. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, and Col_1 through Col_5.
+I use Col_2, Col_3, Col_4, Col_5 as operation sources and compare candidates against OUT.
 
-#### Col_6 evidence
+#### Checking Col_6
 
-Visible OR clue: where `Col_3 = NOT_SHR_3(IN)` is 0, OUT follows `Col_2 = ROTL_1(IN)` on selected positions; where Col_3 is 1, OUT is forced to 1 on selected positions.
+Visible OR clue: where `Col_3 = NOT_SHR_3(IN)` is 0, OUT follows `Col_2 = ROTL_1(IN)` on the checked positions shown below; where Col_3 is 1, OUT is forced to 1 on the checked positions shown below.
 
-source condition/reference: Col_2 and Col_3. evidence target: support-row OUT.
+I compare the candidate formed from Col_2 and Col_3 against the support-row OUT values.
 
 Follow domain:
 
@@ -220,15 +220,15 @@ Force-one domain:
 | Row_6 | b6,b2 | 00 | 11 | 11 | 11 | match |
 | Row_8 | b7,b6,b3,b0 | 0111 | 1111 | 1111 | 1111 | match |
 
-That is an OR operation, so materialize:
+That is an OR operation, so I materialize:
 
 Col_6 = `OR(Col_2,Col_3)`
 
-#### Col_7 evidence
+#### Checking Col_7
 
 Visible XOR clue: where `Col_5 = SHR_3(IN)` is 0, OUT follows `Col_4 = SHL_1(IN)`; where Col_5 is 1, OUT follows `NOT Col_4`.
 
-source condition/reference: Col_4 and Col_5. evidence target: support-row OUT.
+I compare the candidate formed from Col_4 and Col_5 against the support-row OUT values.
 
 Follow domain:
 
@@ -256,11 +256,11 @@ Invert domain:
 | Row_7 | b4,b3,b1 | 010 | 111 | 101 | 101 | match |
 | Row_8 | b4 | 0 | 1 | 1 | 1 | match |
 
-That is an XOR operation, so materialize:
+That is an XOR operation, so I materialize:
 
 Col_7 = `XOR(Col_4,Col_5)`
 
-Materializing the Step_2 columns on the support rows gives:
+Materializing the Step 2 columns on the support rows gives:
 
 | row | Col_6 = `OR(Col_2,Col_3)` full value | Col_7 = `XOR(Col_4,Col_5)` full value |
 | --- | --- | --- |
@@ -273,12 +273,12 @@ Materializing the Step_2 columns on the support rows gives:
 | Row_7 | 11101101 | 10110010 |
 | Row_8 | 11101111 | 01011000 |
 
-### Step_3
+### Step 3
 
-The current visible trace has IN, support-row OUT, query_input, and Col_1 through Col_7.
-Operation sources: Col_1, Col_6. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, and Col_1 through Col_7.
+I use Col_1, Col_6 as operation sources and compare candidates against OUT.
 
-Visible AND clue: where `Col_6 = OR(Col_2,Col_3)` is 1, OUT follows `Col_1 = NOT_ROTL_4(IN)` on selected positions.
+Visible AND clue: where `Col_6 = OR(Col_2,Col_3)` is 1, OUT follows `Col_1 = NOT_ROTL_4(IN)` on the checked positions shown below.
 
 Follow domain:
 
@@ -293,7 +293,7 @@ Follow domain:
 | Row_7 | b6,b3,b2,b0 | 0000 | 1111 | 0000 | 0000 | match |
 | Row_8 | b7,b5,b2,b1,b0 | 10101 | 11111 | 10101 | 10101 | match |
 
-That is the visible follow domain for the AND operation, so materialize:
+That is the visible follow domain for the AND operation, so I materialize:
 
 Col_8 = `AND(Col_1,Col_6)`
 
@@ -308,10 +308,10 @@ Col_8 = `AND(Col_1,Col_6)`
 | Row_7 | 10100000 |
 | Row_8 | 10000101 |
 
-### Step_4
+### Step 4
 
-The current visible trace has IN, support-row OUT, query_input, and Col_1 through Col_8.
-Operation sources: Col_7, Col_8. OUT is evidence/check data only, not an operation source.
+At this point the proof has IN, OUT support rows, the query input, and Col_1 through Col_8.
+I use Col_7, Col_8 as operation sources and compare candidates against OUT.
 
 Visible root XOR clue: for the final root, the full support output equals `XOR(Col_7,Col_8)` on every support row.
 
@@ -326,7 +326,7 @@ Visible root XOR clue: for the final root, the full support output equals `XOR(C
 | Row_7 | b7..b0 | 10110010 | 10100000 | 00010010 | 00010010 | match |
 | Row_8 | b7..b0 | 01011000 | 10000101 | 11011101 | 11011101 | match |
 
-That is the root XOR, so materialize:
+That is the root XOR, so I materialize:
 
 Col_9 = `XOR(Col_7,Col_8)`
 
@@ -341,7 +341,7 @@ Col_9 = `XOR(Col_7,Col_8)`
 | Row_7 | 00010010 | 00010010 | match |
 | Row_8 | 11011101 | 11011101 | match |
 
-## Found formula
+## Formula found
 
 Col_1 = `NOT_ROTL_4(IN)`
 Col_2 = `ROTL_1(IN)`
@@ -357,7 +357,7 @@ Full formula:
 
 `XOR(XOR(SHL_1(IN),SHR_3(IN)),AND(NOT_ROTL_4(IN),OR(ROTL_1(IN),NOT_SHR_3(IN))))`
 
-## Formula replay
+## Applying the formula to the query
 
 query_input = `00111000`
 
@@ -373,6 +373,5 @@ query_input = `00111000`
 | Col_8 | `AND(Col_1,Col_6)` | `AND(01111100,11111000)` | `01111000` |
 | Col_9 | `XOR(Col_7,Col_8)` | `XOR(01110111,01111000)` | `00001111` |
 
-## Final answer
-
+## Boxed answer
 \boxed{00001111}

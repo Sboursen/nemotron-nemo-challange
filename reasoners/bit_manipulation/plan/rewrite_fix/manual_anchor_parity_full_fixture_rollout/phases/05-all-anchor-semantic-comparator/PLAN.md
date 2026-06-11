@@ -16,8 +16,8 @@ Non-goals: do not require exact full-prose equality; do not edit manual anchors.
 
 - Build on phase 01 harness.
 - Compare renderer output to symbolic-anchor semantics for structure, section order, table families, expanded formula semantics, replay calculation semantics, caveat/status classes, final boxed answer, and forbidden terms.
-- Do not compare against full natural prose snapshots. Natural anchors are frozen prose references; symbolic anchors are the semantic oracles.
-- Treat table-derived symbolic facts as authoritative when natural prose conflicts with preserved tables, including `567e3da4` top-bit inversion `5/9`.
+- Do not compare against full natural prose snapshots. Natural anchors are prose references; symbolic anchors are the semantic oracles.
+- Treat table-derived symbolic facts as authoritative when natural prose conflicts with preserved tables. For `567e3da4`, expect the top-bit inversion `5/9`, the fixed-fill `0/9`, and no audit/provenance/source-cleanup metadata in anchors.
 - Accept derived-column checks only as materialization proof until a later composition/root validation links them to support-row `OUT`.
 - Accept selected-slice composition evidence only for the listed positions and fail renderer wording that overclaims full-width intermediate support.
 - Keep comparator output actionable by fixture id and discrepancy class.

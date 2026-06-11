@@ -15,13 +15,10 @@ The latest pass normalizes symbolic anchors to compact code-style proof names:
 - `OUT` for support-row outputs.
 - Code-style operation names: `SHL`, `SHR`, `ROTL`, `ROTR`, `NOT`, `NOT_SHL`,
   `NOT_SHR`, `NOT_ROTL`, `NOT_ROTR`, `XOR`, `OR`, `AND`, `CHOICE`, and `MAJ`.
-- Final answers use a single subsection:
+- Final answers use a single section:
 
 ```text
-## Final answer
-
-### Boxed answer
-
+## Boxed answer
 \boxed{00111001}
 ```
 
@@ -49,9 +46,9 @@ classification lines that describe it.
 - All 11 symbolic anchors exist.
 - Every symbolic anchor keeps the required top-level sections:
   `Support rows`, `Query row`, `Formula Search`, `Found formula`,
-  `Formula replay`, and `Final answer`.
+  `Formula replay`, and `Boxed answer`.
 - Every symbolic anchor contains exactly one boxed answer.
-- Every symbolic anchor ends with `### Boxed answer` followed by the single boxed
+- Every symbolic anchor ends with `## Boxed answer` followed by the single boxed
   binary answer.
 - Every symbolic evidence/domain table precedes the associated symbolic proof
   block.
@@ -62,7 +59,9 @@ classification lines that describe it.
 - Fixed-fill proof lines keep `source: IN` and use `operation=...`,
   `fill_region=...`, and `fill_value=...`.
 - Known caveats are represented by `caveat_flags` rather than explanatory prose.
-- The natural anchors had no git diff after conversion.
+- The original symbolic conversion did not modify natural anchors. A later
+  explicit manual-CoT cleanup corrected stale natural-anchor wording where the
+  preserved table showed the source prose was wrong.
 
 ## Surfaced Source Inconsistency
 
@@ -70,17 +69,17 @@ classification lines that describe it.
 
 Location: `manual-symbolic-cot-567e3da4.md`, `Col_2 evidence`.
 
-The natural prose says the top-bit inversion relation matches `6 of 9` support
-rows. The preserved evidence table shows 5 matches and 4 mismatches:
+Before manual-CoT cleanup, the natural prose said the top-bit inversion relation
+matched `6 of 9` support rows. The preserved evidence table showed 5 matches and
+4 mismatches:
 
 - matches: `Row_1`, `Row_2`, `Row_4`, `Row_7`, `Row_9`
 - mismatches: `Row_3`, `Row_5`, `Row_6`, `Row_8`
 
 The symbolic variant records the table-derived count as `5/9` and preserves the
-table rows unchanged. Comparator policy is now explicit: the symbolic
-table-derived fact is the oracle when a frozen natural prose summary conflicts
-with its own preserved table. The natural anchor stays read-only and the
-structured audit note keeps the source inconsistency visible.
+table rows unchanged. The natural anchor now says `5 of 9`. Cleanup history stays
+in planning/report documents; no CoT anchor keeps a structured audit note,
+provenance payload, or report payload for this cleanup.
 
 Classification: source-anchor inconsistency exposed by normalization.
 

@@ -177,8 +177,6 @@ replay: query_input=11001011
 | Col_3 | `SHR_3(IN)` | `SHR_3(11001011)` | `00011001` |
 | Col_4 | `CHOICE(Col_1,Col_2,Col_3)` | `CHOICE(00101111,01111001,00011001)` | `00111001` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{00111001}

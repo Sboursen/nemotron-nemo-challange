@@ -162,8 +162,6 @@ replay: query_input=10011001
 | Col_2 | `ROTL_2(IN)` | `ROTL_2(10011001)` | `01100110` |
 | Col_3 | `OR(Col_1,Col_2)` | `OR(01000000,01100110)` | `01100110` |
 
-## Final answer
-
-### Boxed answer
+## Boxed answer
 
 \boxed{01100110}

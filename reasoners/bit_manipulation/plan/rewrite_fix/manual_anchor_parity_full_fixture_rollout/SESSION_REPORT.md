@@ -6,7 +6,7 @@
 - Used subagents heavily for code exploration, plan/history review, fixture/test coverage review, manual-anchor analysis, symbolic-CoT design, anchor conversion, and verification.
 - Created and normalized symbolic-mathematical manual CoT anchors under `reasoners/bit_manipulation/plan/manual_cot/`.
 - Updated the symbolic anchor language and conversion report docs to match the final conventions chosen in this session.
-- Did not modify reasoner runtime code, renderer code, tests, natural manual CoT anchors, or rollout phase execution records.
+- The original symbolic-anchor session did not modify reasoner runtime code, renderer code, tests, or rollout phase execution records. Later documented cleanup normalized final-answer sections, corrected stale table/prose wording, and updated renderer/tests to the `## Boxed answer` contract.
 - No rollout implementation phase under this plan has run yet; phase records in `EXECUTION.md` remain empty.
 
 ## Files Changed This Session
@@ -42,12 +42,12 @@ This report was updated to record the current-session work:
 - Do not overfit renderer work fixture by fixture.
 - Drive future repair loops by discrepancy class, not by anchor id.
 - Production renderer fixes must be general proof-pattern rules, not fixture-id branches.
-- Natural manual CoT anchors remain behavioral references and should not be casually edited.
+- Natural manual CoT anchors remain behavioral references and should not be casually edited; explicit contract-normalization or table/prose corrections are documented when they occur.
 - Symbolic manual CoT anchors are now deliberate working oracles for exposing inconsistencies, edge cases, and design risks.
-- Keep public proof artifacts as markdown CoT, not DTOs, schemas, YAML, debug reports, or private renderer payloads.
+- Keep public proof artifacts as markdown CoT, not DTOs, YAML, debug reports, or private renderer payloads. Symbolic anchors may still use public symbolic proof payload lines such as `evidence`, `source`, `target`, `read_rule`, and `validate`.
 - Evidence tables are core proof artifacts and must not be summarized away.
 - Use table-first presentation: every evidence/domain table appears before the symbolic proof block that classifies it.
-- Keep final answers non-redundant: `## Final answer`, then `### Boxed answer`, then exactly one boxed binary answer.
+- Keep final answers non-redundant: `## Boxed answer`, then exactly one boxed binary answer.
 - Use source/code-style names in symbolic anchors: `Col_N`, `Row_N`, `IN`, `OUT`, `SHL_N`, `SHR_N`, `ROTL_N`, `ROTR_N`, `NOT`, `NOT_SHL_N`, `NOT_SHR_N`, `NOT_ROTL_N`, `NOT_ROTR_N`, `XOR`, `OR`, `AND`, `CHOICE`, and `MAJ`.
 - Preserve `OUT` as evidence/check data only; never use `OUT` as an operation source.
 
@@ -60,7 +60,7 @@ This report was updated to record the current-session work:
   - `## Formula Search`
   - `## Found formula`
   - `## Formula replay`
-  - `## Final answer`
+  - `## Boxed answer`
 - Preserved support rows, query rows, row order, binary strings, bit-position labels, group separators, formulas, materialized values, replay values, table headers, table rows, match/mismatch statuses, support ratios, and boxed answers.
 - Removed duplicated final-answer proof-key records from symbolic anchors.
 - Normalized columns to `Col_N` everywhere in symbolic anchors and symbolic docs.
@@ -79,7 +79,7 @@ Final checks confirmed:
 - Exactly 11 symbolic anchors exist.
 - Required section order is present in every symbolic anchor.
 - Each symbolic anchor contains exactly one boxed 8-bit binary answer.
-- The final section in every symbolic anchor is exactly `### Boxed answer` followed by the boxed answer.
+- The final section in every symbolic anchor is exactly `## Boxed answer` followed by the boxed answer.
 - No stale lowercase column aliases remain in symbolic anchors.
 - No long lowercase operation aliases remain in symbolic anchors.
 - No duplicated final-answer records remain.
@@ -97,12 +97,12 @@ Pre-plan cleanup resolved this follow-up:
 
 ### `567e3da4`: top-bit inversion count mismatch
 
-- Natural prose claims the top-bit inversion relation matches `6/9` support rows.
+- Pre-cleanup natural prose claimed the top-bit inversion relation matched `6/9` support rows.
 - The preserved evidence table shows `5/9`:
   - matches: `Row_1`, `Row_2`, `Row_4`, `Row_7`, `Row_9`
   - mismatches: `Row_3`, `Row_5`, `Row_6`, `Row_8`
-- The symbolic anchor records the table-derived `5/9` and keeps a structured `audit_note` with `source_anchor_count_inconsistency`.
-- Comparator policy is now explicit: symbolic table facts are authoritative over conflicting frozen natural prose summaries. This anchor uses the table-derived `5/9` as the oracle and keeps the source inconsistency visible through the audit note.
+- The natural anchor now says `5 of 9`; the symbolic anchor records the table-derived `5/9` without audit/report/provenance/debug/renderer/comparator/source-cleanup metadata.
+- Comparator policy is now explicit: symbolic table facts are authoritative over conflicting prose summaries. Cleanup history stays in plan/report docs, not in final CoT anchors.
 
 ## Surfaced Design Risks
 
@@ -122,16 +122,16 @@ Pre-plan cleanup resolved this follow-up:
 
 - Prior rollout phases 01-09 were implemented sequentially by subagents.
 - The old report/debug public renderer path was removed from matched final CoT behavior.
-- Deterministic compact natural CoT now covers unary, weak/partial unary, binary composition, and ternary composition families exercised by existing tests.
+- Deterministic compact natural CoT now covers unary, weak/partial unary, binary composition, and ternary composition families exercised by existing tests for validated-correct accepted rows.
 - Public output validation rejects old report/debug terms and enforces compact section order.
 - Formula replay/order and duplicate computed-value preservation have invariant coverage.
 
 ## Validation Metrics From Completed Renderer Rollout
 
 - Final test suite: `384 passed`.
-- Canonical sweep: `1602` total fixtures.
-- Rendered public outputs: `1579`.
-- `None` outputs: `23`.
+- Historical raw canonical sweep: `1602` total rows.
+- Rendered public outputs for validated-correct accepted rows: `1579`.
+- Invalid excluded rows later confirmed with `validated_correct=false` and `correct=false`: `23`.
 - Boxed mismatches: `0`.
 - Multibox outputs: `0`.
 - Validation errors: `0`.
@@ -146,7 +146,7 @@ Pre-plan cleanup resolved this follow-up:
 - Rendered found formulas are often column-referenced instead of expanded like manual anchors.
 - Composite formula replay calculations use `Col_N` operands instead of substituted source values.
 - Anchor-specific caveats are compressed into generic partial/limited wording.
-- `23` canonical fixtures still return `None`; pre-plan cleanup enumerated them and found they fail the `validated_correct=false` input acceptance gate before DTO/rewrite/renderer support.
+- `23` raw canonical rows are excluded invalid rows; pre-plan cleanup enumerated them and found they fail the `validated_correct=false` and `correct=false` input acceptance gate before DTO/rewrite/renderer support.
 
 ## Next Work
 
@@ -162,7 +162,7 @@ Pre-plan cleanup resolved this follow-up:
   - make the smallest generic renderer or oracle change
   - rerun focused anchor checks and all-anchor checks
   - record changed files, RED/GREEN evidence, and remaining discrepancy classes in `EXECUTION.md`
-- Continue rollout phases in order after the harness is in place.
+- Continue rollout phases in order after the harness is in place. Phase 07 now enforces invalid-row exclusion and active-target selection rather than implementing renderer support for the 23 invalid rows.
 
 ## Guardrails For Future Work
 
