@@ -138,6 +138,14 @@ Main operational risks:
   category-scoped refresh is run.
 - `corpus.py` trusts whatever is already present in `reasoning/*.txt`.
 
+## Procedural Reasoner
+
+Run the procedural trace generator via the package entrypoint:
+
+```sh
+uv run --frozen python -m procedural_reasoner.generator_v2
+```
+
 ## Procedural CoT Reasoner
 
 Run validated bit-manipulation investigation rows through the package-native procedural CoT runtime:
