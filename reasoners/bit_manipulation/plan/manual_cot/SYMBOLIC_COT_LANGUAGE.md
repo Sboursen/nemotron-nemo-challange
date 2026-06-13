@@ -24,7 +24,10 @@ normalizing proof lines into compact symbolic records.
   derived-column, and composition-masked caveats as explicit flags.
 - Do not introduce problem ids, hidden query-row answers, raw evidence ids,
   candidate ids, private formula provenance, audit labels, report labels, debug
-  labels, renderer labels, comparator labels, or artifact metadata.
+  labels, renderer labels, comparator labels, artifact metadata, or offline EDA
+  provenance labels such as `resolution_path_*`, `weak_shift_*`,
+  `candidate_selected_by_search_heuristic`, `composition_masked_candidate`, or
+  `operand_error_absorbed_by_root`.
 
 ## Section Skeleton
 
@@ -135,7 +138,7 @@ policy: derived_Col_check; OUT_not_operation_source
 Derived-column checks are allowed only when the table target is an explicitly
 materialized intermediate column such as `Col_1`, not support-row `OUT`. A
 semantic comparator must treat `target=Col_N` plus
-`caveat_flags: [derived_Col_check_not_OUT_check]` as a materialization proof,
+`caveat_flags: [target_derived_column_check]` as a materialization proof,
 then require a later composition or root validation row to connect that column
 back to support-row `OUT`.
 
@@ -152,7 +155,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=-4,wraparound=false,inverted=false)
 infer: movement(offset=-4,wraparound=false,support=7/8)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only]
 decision: `SHR_4(IN)`
 materialize: Col_1 := `SHR_4(IN)`
 ```
@@ -176,7 +179,7 @@ target: OUT
 check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_6..bit_0,checked_positions=visible_table_positions,fill_value=1)
 infer: fixed_fill(fill_region=bit_6..bit_0,fill_value=1,support=8/8)
-caveat_flags: [visible_positions_only,composition_dependent]
+caveat_flags: [extent_visible_positions_only,depends_on_later_composition]
 decision: `NOT_SHL_7(IN)`
 materialize: Col_3 := `NOT_SHL_7(IN)`
 ```
@@ -193,7 +196,7 @@ NOT_SHR_k(IN): high fill bits = 1
 If final `OUT` is composition-masked, add:
 
 ```text
-caveat_flags: [composition_masked_fixed_fill,not_standalone_output_proof]
+caveat_flags: [fixed_fill_masked_by_composition,requires_later_output_validation]
 ```
 
 ## Composition Domains
@@ -298,36 +301,75 @@ decision: `MAJ(Col_1,Col_2,Col_3)`
 materialize: Col_4 := `MAJ(Col_1,Col_2,Col_3)`
 ```
 
+## Row Status And Support Classes
+
+Evidence support is measured by checked bit cells, not only by binary row
+matches.
+
+```text
+row_bit_support = matched_checked_bit_cells_in_row / checked_bit_cells_in_row
+evidence_bit_support = matched_checked_bit_cells_across_rows / checked_bit_cells_across_rows
+```
+
+Use these public `status` values in evidence tables:
+
+```text
+match: 100%
+strong: 60% <= support < 100%
+partial: 20% <= support < 60%
+weak: support < 20%
+```
+
+For public evidence caveats, classify aggregate `evidence_bit_support`:
+
+```text
+100%: no support caveat
+60% <= support < 100%: [support_row_mismatch]
+20% <= support < 60%: [support_partial,support_row_mismatch]
+support < 20%: [support_weak,support_row_mismatch]
+```
+
+Independent caveats such as `extent_visible_positions_only`,
+`extent_selected_positions_only`, `depends_on_later_composition`,
+`fixed_fill_masked_by_composition`, and `requires_later_output_validation` still apply
+separately.
+
+Candidate selection is operation-faithful before it is support-maximizing.
+Prefer the widest operation-faithful visible slice whose evidence support is
+strong or perfect. Do not narrow a strong broader slice to a perfect tiny slice.
+Narrow only when the broader operation-faithful candidate is weak or low
+partial. Do not use row-specific cherry-picks.
+
 ## Caveat Flags
 
 Use `caveat_flags` instead of prose caveats:
 
 ```text
 [none]
-[partial_support]
-[weak_support]
-[row_mismatch]
-[visible_positions_only]
-[selected_positions_only]
-[alignment_only]
-[polarity_not_established]
-[composition_dependent]
-[composition_masked_fixed_fill]
-[derived_Col_check_not_OUT_check]
-[not_standalone_output_proof]
-[intermediate_column_not_required_to_match_output]
+[support_partial]
+[support_weak]
+[support_row_mismatch]
+[extent_visible_positions_only]
+[extent_selected_positions_only]
+[support_alignment_only]
+[support_polarity_unestablished]
+[depends_on_later_composition]
+[fixed_fill_masked_by_composition]
+[target_derived_column_check]
+[requires_later_output_validation]
+[target_intermediate_not_output]
 [missing_force_zero_domain]
 [missing_force_one_domain]
 [missing_follow_domain]
-[root_validation_resolves_operand_caveats]
+[root_validation_resolves_prior_caveats]
 ```
 
-Use `intermediate_column_not_required_to_match_output` as the canonical spelling.
+Use `target_intermediate_not_output` as the canonical spelling.
 Do not use the older mixed-case spelling
 `intermediate_Col_not_required_to_match_OUT` in symbolic anchors or comparator
 expectations.
 
-For selected-slice composition evidence, `selected_positions_only` means the
+For selected-slice composition evidence, `extent_selected_positions_only` means the
 table proves only the listed bit positions for that intermediate operation. A
 comparator must not require full-width intermediate-domain proof from such a
 table, and a renderer must not describe it as full-width support. Full-output
@@ -404,5 +446,5 @@ validates all support rows
 ```
 
 Use symbolic values such as `result=follows`, `support=7/8`,
-`caveat_flags: [composition_dependent]`, or
+`caveat_flags: [depends_on_later_composition]`, or
 `validate: root(Col_5,OUT)=all_match` instead.

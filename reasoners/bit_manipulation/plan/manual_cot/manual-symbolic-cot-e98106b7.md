@@ -33,7 +33,7 @@ policy: OUT_check_only; OUT_not_operation_source
 | Row_3 | b2..b0,b7..b3 | b7..b0 | 100 / 11001 | 10011001 | match |
 | Row_4 | b2..b0,b7..b3 | b7..b0 | 010 / 10110 | 01010110 | match |
 | Row_5 | b2..b0,b7..b3 | b7..b0 | 011 / 00101 | 01100101 | match |
-| Row_6 | b2..b0,b7..b3 | b7..b0 | 000 / 01101 | 01101000 | match |
+| Row_6 | b2..b0,b7..b3 | b7..b0 | 011 / 01000 | 01101000 | match |
 | Row_7 | b2..b0,b7..b3 | b7..b0 | 101 / 11001 | 10111001 | match |
 | Row_8 | b2..b0,b7..b3 | b7..b0 | 011 / 10100 | 01110100 | match |
 | Row_9 | b2..b0,b7..b3 | b7..b0 | 000 / 10000 | 00010000 | match |
@@ -47,7 +47,7 @@ check: movement
 read_rule: source_bits_to_target_bits(offset=+5,wraparound=true,inverted=false)
 
 infer: movement(offset=+5,wraparound=true,support=10/10)
-caveat_flags: [derived_Col_check_not_OUT_check]
+caveat_flags: [target_derived_column_check]
 decision: `ROTL_5(IN)`
 materialize: Col_1 := `ROTL_5(IN)`
 
@@ -74,7 +74,7 @@ check: movement
 read_rule: source_bits_to_target_bits(offset=+2,wraparound=true,inverted=false)
 
 infer: movement(offset=+2,wraparound=true,support=10/10)
-caveat_flags: [derived_Col_check_not_OUT_check]
+caveat_flags: [target_derived_column_check]
 decision: `ROTL_2(IN)`
 materialize: Col_2 := `ROTL_2(IN)`
 
@@ -121,7 +121,7 @@ check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_1..bit_0,checked_positions=bit_1..bit_0,fill_value=1)
 
 infer: inverted_movement(offset=+2,wraparound=false,support=10/10); fixed_fill(fill_region=bit_1..bit_0,fill_value=1,support=10/10)
-caveat_flags: [derived_Col_check_not_OUT_check]
+caveat_flags: [target_derived_column_check]
 decision: `NOT_SHL_2(IN)`
 materialize: Col_3 := `NOT_SHL_2(IN)`
 

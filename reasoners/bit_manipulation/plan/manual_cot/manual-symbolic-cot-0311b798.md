@@ -42,7 +42,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=+3,wraparound=false,inverted=false)
 infer: movement(offset=+3,wraparound=false,support=7/7)
-caveat_flags: [visible_positions_only,not_standalone_output_proof]
+caveat_flags: [extent_visible_positions_only,requires_later_output_validation]
 decision: `SHL_3(IN)`
 materialize: Col_1 := `SHL_3(IN)`
 
@@ -64,7 +64,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=-4,wraparound=false,inverted=false)
 infer: movement(offset=-4,wraparound=false,support=7/7)
-caveat_flags: [visible_positions_only,not_standalone_output_proof]
+caveat_flags: [extent_visible_positions_only,requires_later_output_validation]
 decision: `SHR_4(IN)`
 materialize: Col_2 := `SHR_4(IN)`
 
@@ -86,7 +86,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=+5,wraparound=true,inverted=false)
 infer: movement(offset=+5,wraparound=true,support=6/7)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `ROTL_5(IN)`
 materialize: Col_3 := `ROTL_5(IN)`
 

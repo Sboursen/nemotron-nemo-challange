@@ -117,7 +117,12 @@ def main() -> None:
         action="store_true",
         help="Delete investigation files when answer is correct",
     )
+    parser.add_argument(
+        "--category",
+        help="Refresh only problems from this category without deleting other reasoning files",
+    )
     args = parser.parse_args()
+    category_filter = args.category
 
     if not PROBLEMS_INDEX.exists():
         print(f"No {PROBLEMS_INDEX} found.")
@@ -131,9 +136,9 @@ def main() -> None:
                 entry = json.loads(line)
                 existing[entry["id"]] = entry
 
-    if REASONING_DIR.exists():
+    if REASONING_DIR.exists() and category_filter is None:
         shutil.rmtree(REASONING_DIR)
-    REASONING_DIR.mkdir(parents=True)
+    REASONING_DIR.mkdir(parents=True, exist_ok=True)
     INVESTIGATIONS_DIR.mkdir(parents=True, exist_ok=True)
 
     stats: dict[str, bool] = {}
@@ -144,6 +149,9 @@ def main() -> None:
     for entry in existing.values():
         pid = entry["id"]
         category = entry["category"]
+
+        if category_filter is not None and category != category_filter:
+            continue
 
         cat = category
         if cat not in category_stats:
@@ -172,6 +180,10 @@ def main() -> None:
             skipped += 1
             existing[pid]["status"] = "rule_unknown"
             existing[pid]["submission"] = ""
+            if category_filter is not None:
+                out_path = REASONING_DIR / f"{pid}.txt"
+                if out_path.exists():
+                    out_path.unlink()
             continue
 
         submission = extract_answer(reasoning_text)
@@ -184,6 +196,12 @@ def main() -> None:
             category_stats[cat].rule_found += 1
 
         out_path = REASONING_DIR / f"{pid}.txt"
+        if category_filter is not None and not result:
+            if out_path.exists():
+                out_path.unlink()
+            skipped += 1
+            continue
+
         with open(out_path, "w") as f:
             f.write(reasoning_text)
 
@@ -199,6 +217,8 @@ def main() -> None:
     for inv_path in INVESTIGATIONS_DIR.glob("*.txt"):
         pid = inv_path.stem
         if pid not in existing:
+            continue
+        if category_filter is not None and existing[pid]["category"] != category_filter:
             continue
         if existing[pid]["status"] == "rule_found":
             continue

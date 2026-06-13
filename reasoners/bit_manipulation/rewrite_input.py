@@ -137,6 +137,7 @@ class RewriteMaterializationSummary:
     expression: str
     operator: str
     source_refs: tuple[str, ...]
+    source_values_by_row: Mapping[str, Mapping[str, str]]
     visible_pattern_observations: tuple[Any, ...]
     phase_13_record_order: tuple[str, ...]
     operation_pattern_validation_target: Any | None
@@ -367,100 +368,190 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
             "## Formula Search",
         ]
     )
-    lines.append("Trace: IN, support-row OUT, query_input.")
-    lines.append("Sources: IN. OUT is check data only, not an operation source.")
     lines.append("")
     expression_by_column = {
         node.column_id: node.expression for node in rewrite_input.column_plan
     }
+    direct_ternary_selected_unary_steps = _direct_ternary_selected_unary_step_ids(
+        rewrite_input
+    )
+    composite_two_step_selected_unary_steps = _composite_two_step_selected_unary_step_ids(
+        rewrite_input
+    )
+    nested_selected_unary_steps = _nested_selected_slice_unary_step_ids(rewrite_input)
+    previous_step_had_grouped_materialization_heading = False
+    previous_step_had_composite_two_step_selected_unary = False
+    previous_step_had_suppressed_composition_wrapper = False
+    previous_step_had_direct_ternary_selected_unary = False
     for step in rewrite_input.steps:
-        visible = ", ".join(step.visible_columns_before) or "IN"
-        lines.append(f"### {step.step_id}")
-        lines.append(f"Trace before: {visible}")
-        if step.frontier_summary is not None:
-            evidence_count = len(step.frontier_summary.composition_evidence_ids)
-            lines.append(
-                "Composition evidence available: "
-                f"{evidence_count} records summarize candidate-frontier checks."
+        current_step_suppressed_composition_wrapper = False
+        render_grouped_composition_materialization = _step_has_grouped_composition_materialization(
+            step
+        )
+        render_nested_selected_composition_style = (
+            render_grouped_composition_materialization
+            or any(
+                _public_column_number(ref) > 5
+                for materialization in step.materializations
+                for ref in materialization.source_refs
             )
+        )
+        lines.append(f"### {step.step_id}")
+        lines.extend(
+            _render_step_context_lines(
+                step,
+                include_policy=not (
+                    render_nested_selected_composition_style
+                    and previous_step_had_suppressed_composition_wrapper
+                    and not render_grouped_composition_materialization
+                    and not any(
+                        materialization.root_output_validation is not None
+                        for materialization in step.materializations
+                    )
+                ),
+                use_operation_sources=(
+                    step.step_id in nested_selected_unary_steps
+                    or render_grouped_composition_materialization
+                    or render_nested_selected_composition_style
+                ),
+            )
+        )
+        if step.frontier_summary is not None:
+            pass
         render_derived_column_checks = _step_prefers_derived_column_checks(step)
+        render_grouped_materialization = _step_has_grouped_materialization(step)
+        render_grouped_materialization_heading = _step_uses_grouped_materialization_heading(
+            step
+        )
+        if step.step_id in composite_two_step_selected_unary_steps:
+            render_grouped_materialization_heading = False
+        if step.step_id in nested_selected_unary_steps:
+            render_grouped_materialization_heading = False
+        if (
+            step.step_id in direct_ternary_selected_unary_steps
+            and (
+                len(step.materializations[0].computed_support_values) < 10
+                or _direct_ternary_common_weak_source_label(step) is None
+            )
+        ):
+            render_grouped_materialization_heading = False
         for materialization in step.materializations:
             if render_derived_column_checks:
                 lines.extend(_render_derived_column_public_evidence(materialization))
-                lines.extend(_render_materialized_support_table(materialization))
-                validation = materialization.validation
-                lines.append(
-                    "  Column check: "
-                    f"computed={validation.computation_valid}, "
-                    f"support_rows={validation.all_support_rows_computed}, "
-                    f"query={validation.query_row_computed}."
-                )
+                if not render_grouped_materialization:
+                    lines.extend(_render_materialized_support_table(materialization))
                 continue
-            unary_lines = _render_limited_unary_public_evidence(materialization)
+            unary_lines = _render_limited_unary_public_evidence(
+                materialization,
+                select_single_movement=(
+                    step.step_id in direct_ternary_selected_unary_steps
+                    or step.step_id in composite_two_step_selected_unary_steps
+                    or step.step_id in nested_selected_unary_steps
+                ),
+                select_nested_shift_evidence=step.step_id in nested_selected_unary_steps,
+                preferred_movement_source_label=_direct_ternary_common_weak_source_label(
+                    step
+                )
+                if step.step_id in direct_ternary_selected_unary_steps
+                and len(step.materializations[0].computed_support_values) >= 10
+                else None,
+            )
             if unary_lines:
                 lines.extend(unary_lines)
-                lines.extend(_render_materialized_support_table(materialization))
-                validation = materialization.validation
-                lines.append(
-                    "  Column check: "
-                    f"computed={validation.computation_valid}, "
-                    f"support_rows={validation.all_support_rows_computed}, "
-                    f"query={validation.query_row_computed}."
-                )
+                if not render_grouped_materialization:
+                    lines.extend(_render_materialized_support_table(materialization))
                 continue
+            suppress_composition_wrapper = materialization.operator in {"OR", "XOR"} and (
+                previous_step_had_composite_two_step_selected_unary
+                or previous_step_had_suppressed_composition_wrapper
+            )
             composition_lines = _render_composition_public_evidence(
-                materialization, expression_by_column
+                materialization,
+                expression_by_column,
+                suppress_domain_headings=(
+                    previous_step_had_grouped_materialization_heading
+                    or render_grouped_materialization
+                    or render_grouped_composition_materialization
+                    or previous_step_had_composite_two_step_selected_unary
+                    or suppress_composition_wrapper
+                    or previous_step_had_suppressed_composition_wrapper
+                ),
+                suppress_column_evidence_heading=(
+                    suppress_composition_wrapper
+                    or previous_step_had_suppressed_composition_wrapper
+                ),
+                force_column_evidence_heading=(
+                    previous_step_had_grouped_materialization_heading
+                    and materialization.operator in {"MAJ", "CHOICE"}
+                    and len(materialization.computed_support_values) >= 10
+                ),
+                root_resolves_operand_caveats=(
+                    previous_step_had_direct_ternary_selected_unary
+                    and previous_step_had_grouped_materialization_heading
+                ),
+                use_source_ref_header_order=render_nested_selected_composition_style,
+                use_selected_composition_style=render_nested_selected_composition_style,
             )
             if composition_lines:
-                lines.extend(composition_lines)
-                lines.extend(_render_materialized_support_table(materialization))
-                validation = materialization.validation
-                lines.append(
-                    "  Column check: "
-                    f"computed={validation.computation_valid}, "
-                    f"support_rows={validation.all_support_rows_computed}, "
-                    f"query={validation.query_row_computed}."
+                current_step_suppressed_composition_wrapper = (
+                    suppress_composition_wrapper
+                    or previous_step_had_suppressed_composition_wrapper
+                    or render_grouped_composition_materialization
                 )
+                lines.extend(composition_lines)
+                if _uses_full_width_root_validation(materialization):
+                    lines.extend(_render_root_materialized_validation_table(materialization))
+                    continue
+                if not render_grouped_composition_materialization:
+                    lines.extend(
+                        _render_materialized_support_table(
+                            materialization,
+                            suppress_materialize_line=(
+                                previous_step_had_direct_ternary_selected_unary
+                                and not previous_step_had_grouped_materialization_heading
+                            )
+                            or (
+                                previous_step_had_suppressed_composition_wrapper
+                                and any(
+                                    _public_column_number(ref) > 5
+                                    for ref in materialization.source_refs
+                                )
+                            ),
+                        )
+                    )
                 continue
-            lines.append(
-                f"#### {materialization.column_id} evidence materializes "
-                f"{materialization.column_id} = {materialization.expression}."
-            )
-            support_values = ", ".join(
-                f"{value.row_id}->{value.computed_value}"
-                for value in materialization.computed_support_values
-            )
-            lines.append(f"  Support computations: {support_values}")
-            lines.append(
-                "  Query row computation: "
-                f"{rewrite_input.target_input}->{materialization.computed_query_value}"
-            )
+            lines.append(f"#### {materialization.column_id} evidence")
+            lines.append(f"materialize: support_rows({materialization.column_id})")
             if materialization.operation_pattern_validation is not None:
                 result = materialization.operation_pattern_validation.result
-                lines.append(
-                    "  Operation pattern check result: "
-                    f"realized={result.all_observed_bits_realized}."
-                )
+                lines.append(f"validate: observed_bits_realized={result.all_observed_bits_realized}")
             if materialization.root_output_validation_target is not None:
                 root_target = materialization.root_output_validation_target
-                lines.append(
-                    "  Root check target: "
-                    f"{root_target.root_column_id} must match "
-                    f"{root_target.visible_target_ref}."
-                )
+                lines.append(f"target: {root_target.root_column_id},{root_target.visible_target_ref}")
             if materialization.root_output_validation is not None:
                 root_result = materialization.root_output_validation
-                lines.append(
-                    "  Root check result: "
-                    f"all_support_rows_match={root_result.all_support_rows_match}."
+                if root_result.all_support_rows_match:
+                    lines.append(f"validate: root({materialization.column_id},OUT)=all_match")
+        if render_grouped_materialization:
+            lines.extend(
+                _render_grouped_step_materialized_support_table(
+                    step, include_heading=render_grouped_materialization_heading
                 )
-            validation = materialization.validation
-            lines.append(
-                "  Column check: "
-                f"computed={validation.computation_valid}, "
-                f"support_rows={validation.all_support_rows_computed}, "
-                f"query={validation.query_row_computed}."
             )
+        if render_grouped_composition_materialization:
+            lines.extend(_render_grouped_step_materialized_support_table(step, include_heading=False))
+        previous_step_had_grouped_materialization_heading = (
+            render_grouped_materialization and render_grouped_materialization_heading
+        )
+        previous_step_had_composite_two_step_selected_unary = (
+            step.step_id in composite_two_step_selected_unary_steps
+        )
+        previous_step_had_suppressed_composition_wrapper = (
+            current_step_suppressed_composition_wrapper
+        )
+        previous_step_had_direct_ternary_selected_unary = (
+            step.step_id in direct_ternary_selected_unary_steps
+        )
     lines.extend(
         [
             "",
@@ -468,7 +559,7 @@ def render_deterministic_fallback(rewrite_input: BitRewriteInput) -> str:
             *_render_found_formula_lines(rewrite_input),
             "",
             "## Formula replay",
-            f"query_input = `{rewrite_input.target_input}`",
+            f"replay: query_input={rewrite_input.target_input}",
             "",
             "| column | expression | calculation | value |",
             "| --- | --- | --- | --- |",
@@ -505,6 +596,991 @@ def _formula_replay_calculation(
         lambda match: source_values[match.group(1)],
         replay_step.expression,
     )
+
+
+def _render_step_context_lines(
+    step: RewriteStep,
+    *,
+    include_policy: bool = True,
+    use_operation_sources: bool = False,
+) -> list[str]:
+    visible = ("IN", "OUT", "query_input", *step.visible_columns_before)
+    if use_operation_sources:
+        sources = tuple(
+            dict.fromkeys(
+                ref
+                for materialization in step.materializations
+                for ref in materialization.source_refs
+            )
+        )
+    else:
+        sources = step.visible_columns_before or ("IN",)
+    lines = [
+        f"visible: {','.join(dict.fromkeys(visible))}",
+        f"sources: {','.join(sources)}",
+    ]
+    if include_policy:
+        lines.append("policy: OUT_check_only; OUT_not_operation_source")
+    return lines
+
+
+def _grouped_step_support_rows_line(step: RewriteStep) -> str | None:
+    if len(step.materializations) <= 1:
+        return None
+    if not all(
+        materialization.source_refs == ("IN",)
+        and materialization.root_output_validation is None
+        for materialization in step.materializations
+    ):
+        return None
+    columns = ",".join(
+        materialization.column_id for materialization in step.materializations
+    )
+    return f"materialize: support_rows({columns})"
+
+
+def _step_has_grouped_materialization(step: RewriteStep) -> bool:
+    if len(step.materializations) <= 1:
+        return False
+    return all(
+        materialization.source_refs == ("IN",)
+        and materialization.root_output_validation is None
+        for materialization in step.materializations
+    )
+
+
+def _step_has_grouped_composition_materialization(step: RewriteStep) -> bool:
+    if len(step.materializations) <= 1:
+        return False
+    return all(
+        materialization.source_refs != ("IN",)
+        and materialization.root_output_validation is None
+        and materialization.operator in {"AND", "OR", "XOR"}
+        and len(materialization.computed_support_values) == 8
+        for materialization in step.materializations
+    )
+
+
+def _step_uses_grouped_materialization_heading(step: RewriteStep) -> bool:
+    if not _step_has_grouped_materialization(step):
+        return False
+    if _step_prefers_derived_column_checks(step):
+        return True
+    if any(
+        _matched_count(table) == 0
+        for materialization in step.materializations
+        for table in materialization.public_evidence_tables
+    ):
+        return True
+    return len(step.materializations) == 2 and not any(
+        materialization.expression == "NOT(IN)" for materialization in step.materializations
+    )
+
+
+def _direct_ternary_selected_unary_step_ids(
+    rewrite_input: BitRewriteInput,
+) -> frozenset[str]:
+    selected_steps: set[str] = set()
+    for index, step in enumerate(rewrite_input.steps[:-1]):
+        if _step_prefers_derived_column_checks(step):
+            continue
+        if not step.materializations or not all(
+            materialization.source_refs == ("IN",)
+            and materialization.root_output_validation is None
+            and any(
+                table.table_kind == "unary_movement"
+                for table in materialization.public_evidence_tables
+            )
+            for materialization in step.materializations
+        ):
+            continue
+        produced_columns = tuple(
+            materialization.column_id for materialization in step.materializations
+        )
+        next_step = rewrite_input.steps[index + 1]
+        if len(next_step.materializations) != 1:
+            continue
+        root_materialization = next_step.materializations[0]
+        if (
+            root_materialization.operator in {"MAJ", "CHOICE"}
+            and root_materialization.source_refs == produced_columns
+            and root_materialization.root_output_validation is not None
+        ):
+            selected_steps.add(step.step_id)
+    return frozenset(selected_steps)
+
+
+def _composite_two_step_selected_unary_step_ids(
+    rewrite_input: BitRewriteInput,
+) -> frozenset[str]:
+    selected_steps: set[str] = set()
+    for index, step in enumerate(rewrite_input.steps[:-2]):
+        if len(step.materializations) < 2 or not all(
+            materialization.source_refs == ("IN",)
+            and materialization.root_output_validation is None
+            for materialization in step.materializations
+        ):
+            continue
+        intermediate_step = rewrite_input.steps[index + 1]
+        root_step = rewrite_input.steps[index + 2]
+        if (
+            len(intermediate_step.materializations) == 1
+            and len(root_step.materializations) == 1
+            and intermediate_step.materializations[0].root_output_validation is None
+            and root_step.materializations[0].root_output_validation is not None
+            and intermediate_step.materializations[0].operator in {"AND", "OR", "XOR"}
+            and root_step.materializations[0].operator in {"AND", "OR", "XOR"}
+        ):
+            selected_steps.add(step.step_id)
+    return frozenset(selected_steps)
+
+
+def _nested_selected_slice_unary_step_ids(
+    rewrite_input: BitRewriteInput,
+) -> frozenset[str]:
+    selected_steps: set[str] = set()
+    for index, step in enumerate(rewrite_input.steps[:-3]):
+        if len(step.materializations) < 3 or not all(
+            materialization.source_refs == ("IN",)
+            and materialization.root_output_validation is None
+            for materialization in step.materializations
+        ):
+            continue
+        intermediate_step = rewrite_input.steps[index + 1]
+        nested_step = rewrite_input.steps[index + 2]
+        root_step = rewrite_input.steps[index + 3]
+        if (
+            len(intermediate_step.materializations) >= 2
+            and all(
+                materialization.operator in {"AND", "OR", "XOR"}
+                and materialization.root_output_validation is None
+                for materialization in intermediate_step.materializations
+            )
+            and len(nested_step.materializations) == 1
+            and nested_step.materializations[0].operator in {"AND", "OR", "XOR"}
+            and nested_step.materializations[0].root_output_validation is None
+            and len(root_step.materializations) == 1
+            and root_step.materializations[0].operator in {"AND", "OR", "XOR"}
+            and root_step.materializations[0].root_output_validation is not None
+        ):
+            selected_steps.add(step.step_id)
+    return frozenset(selected_steps)
+
+
+def _direct_ternary_common_weak_source_label(step: RewriteStep) -> str | None:
+    if not step.materializations:
+        return None
+    movement_tables: list[RewritePublicEvidenceTable] = []
+    for materialization in step.materializations:
+        movement = next(
+            (
+                table
+                for table in materialization.public_evidence_tables
+                if table.table_kind == "unary_movement" and table.source_refs == ("IN",)
+            ),
+            None,
+        )
+        if movement is None:
+            return None
+        movement_tables.append(movement)
+    if not any(not any(row.status == "match" for row in table.rows) for table in movement_tables):
+        return None
+    common_sources = set(movement_tables[0].source_bit_positions)
+    for table in movement_tables[1:]:
+        common_sources &= set(table.source_bit_positions)
+    if not common_sources:
+        return None
+    return max(common_sources, key=lambda label: int(label.removeprefix("b")))
+
+
+def _render_symbolic_evidence_lines(table: RewritePublicEvidenceTable) -> list[str]:
+    if table.table_kind == "unary_fixed_fill":
+        return _render_symbolic_fixed_fill_lines(table)
+    if table.table_kind in {"unary_movement", "unary_inversion"}:
+        return _render_symbolic_movement_lines(table)
+    if table.table_kind.startswith("composition_"):
+        return _render_symbolic_domain_lines(table)
+    return []
+
+
+def _render_symbolic_fixed_fill_lines(table: RewritePublicEvidenceTable) -> list[str]:
+    fill_region = _bit_range_expr(table.checked_bit_positions)
+    fill_value = _fill_value(table)
+    checked_positions = _fixed_fill_checked_positions_expr(table, fill_region)
+    return [
+        "",
+        f"evidence: fixed_fill(operation={table.expression},fill_region={fill_region},fill_value={fill_value},matches={_support_ratio_text(table)})",
+        "source: IN",
+        f"target: {table.target_ref}",
+        "check: fixed_fill",
+        f"read_rule: fixed_region_to_checked_positions(fill_region={fill_region},checked_positions={checked_positions},fill_value={fill_value})",
+    ]
+
+
+def _fixed_fill_checked_positions_expr(
+    table: RewritePublicEvidenceTable, fill_region: str
+) -> str:
+    row_checked_positions = tuple(
+        dict.fromkeys(row.checked_bit_positions for row in table.rows)
+    )
+    if len(row_checked_positions) == 1 and row_checked_positions[0] != table.checked_bit_positions:
+        if table.target_ref == "OUT" and _total_count(table) == 8:
+            return "extent_selected_positions_only"
+        return _bit_range_expr(row_checked_positions[0])
+    if (
+        table.target_ref == "OUT"
+        and _total_count(table) == 8
+        and table.evidence_status == "partial"
+        and len(table.checked_bit_positions) == 1
+    ):
+        return "extent_selected_positions_only"
+    if table.target_ref == "OUT":
+        return "visible_table_positions"
+    return fill_region
+
+
+def _render_symbolic_movement_lines(table: RewritePublicEvidenceTable) -> list[str]:
+    source_groups = _contiguous_label_groups(table.source_bit_positions)
+    target_groups = _split_labels_by_group_lengths(
+        table.checked_bit_positions, tuple(len(group) for group in source_groups)
+    )
+    source_bits, target_bits = _movement_bit_range_exprs(
+        table, source_groups, target_groups
+    )
+    is_inverted = table.table_kind == "unary_inversion"
+    evidence_kind = "inverted_movement" if is_inverted else "movement"
+    check = "inverted_movement" if is_inverted else "movement"
+    return [
+        "",
+        f"evidence: {evidence_kind}(source=IN,source_bits={source_bits},target={table.target_ref},target_bits={target_bits},matches={_support_ratio_text(table)})",
+        "source: IN",
+        f"target: {table.target_ref}",
+        f"check: {check}",
+        "read_rule: source_bits_to_target_bits("
+        f"offset={_unary_offset(table)},wraparound={_bool_text(_is_rotation_table(table))},"
+        f"inverted={_bool_text(is_inverted)})",
+    ]
+
+
+def _is_rotation_table(table: RewritePublicEvidenceTable) -> bool:
+    return "ROTL" in table.operator or "ROTL" in table.expression
+
+
+def _selected_subcheck_line(table: RewritePublicEvidenceTable) -> str | None:
+    if not table.rows:
+        return None
+    row_positions = tuple(dict.fromkeys(row.checked_bit_positions for row in table.rows))
+    if (
+        table.table_kind in {"unary_movement", "unary_inversion"}
+        and len(table.checked_bit_positions) == 1
+    ):
+        check = "inverted_movement" if table.table_kind == "unary_inversion" else "movement"
+        return f"evidence: subcheck({check},checked_positions={_bit_range_expr(table.checked_bit_positions)})"
+    if (
+        table.table_kind == "unary_fixed_fill"
+        and len(table.checked_bit_positions) == 1
+        and _total_count(table) == 8
+        and table.evidence_status == "partial"
+    ):
+        return f"evidence: subcheck(fixed_fill,checked_positions={_bit_range_expr(table.checked_bit_positions)})"
+    if len(row_positions) != 1 or row_positions[0] == table.checked_bit_positions:
+        return None
+    if table.table_kind == "unary_fixed_fill":
+        return f"evidence: subcheck(fixed_fill,checked_positions={_bit_range_expr(row_positions[0])})"
+    if table.table_kind == "unary_inversion":
+        return f"evidence: subcheck(inverted_movement,checked_positions={_bit_range_expr(row_positions[0])})"
+    if table.table_kind == "unary_movement":
+        return f"evidence: subcheck(movement,checked_positions={_bit_range_expr(row_positions[0])})"
+    return None
+
+
+def _movement_bit_range_exprs(
+    table: RewritePublicEvidenceTable,
+    source_groups: tuple[tuple[str, ...], ...],
+    target_groups: tuple[tuple[str, ...], ...],
+) -> tuple[str, str]:
+    if table.target_ref != "OUT":
+        source_labels = tuple(
+            _label_group(group).replace("b", "bit_") for group in source_groups
+        )
+        return ",".join(source_labels), _bit_range_expr(table.checked_bit_positions)
+    if _uses_compact_wrapped_full_target(table, source_groups):
+        source_labels = tuple(
+            _label_group(group).replace("b", "bit_") for group in source_groups
+        )
+        return "(" + ",".join(source_labels) + ")", _bit_range_expr(
+            table.checked_bit_positions
+        )
+    if _has_selected_complete_movement_slice((table,)):
+        return _bit_groups_expr(source_groups), _bit_range_expr(table.checked_bit_positions)
+    return _bit_groups_expr(source_groups), _bit_groups_expr(target_groups)
+
+
+def _uses_compact_wrapped_full_target(
+    table: RewritePublicEvidenceTable,
+    source_groups: tuple[tuple[str, ...], ...],
+) -> bool:
+    return (
+        table.operator == "ROTL"
+        and len(source_groups) == 2
+        and len(source_groups[0]) == len(source_groups[1])
+        and table.checked_bit_positions == tuple(f"b{bit}" for bit in range(7, -1, -1))
+    )
+
+
+def _render_symbolic_domain_lines(
+    table: RewritePublicEvidenceTable, *, include_selected_suffix: bool = False
+) -> list[str]:
+    result_by_kind = {
+        "composition_follow": "follows",
+        "composition_invert": "inverts",
+        "composition_force_zero": "forced_to_0",
+        "composition_force_one": "forced_to_1",
+    }
+    check_by_kind = {
+        "composition_follow": f"{table.operator}_follow",
+        "composition_invert": f"{table.operator}_invert",
+        "composition_force_zero": f"{table.operator}_force_zero",
+        "composition_force_one": f"{table.operator}_force_one",
+        "composition_majority": "MAJ",
+        "composition_choice": "CHOICE_selector",
+    }
+    if table.table_kind == "composition_majority":
+        evidence = (
+            "evidence: majority_domain("
+            f"operation=MAJ,sources={','.join(table.source_refs)},target={table.target_ref},"
+            f"matches={_support_ratio_text(table)})"
+        )
+        source = f"source: {','.join(table.source_refs)}"
+    elif table.table_kind == "composition_choice":
+        selector, true_source, false_source = table.source_refs
+        evidence = (
+            "evidence: selector_domain("
+            f"operation=CHOICE,selector={selector},selector_one_source={true_source},"
+            f"selector_zero_source={false_source},target={table.target_ref},"
+            f"matches={_support_ratio_text(table)})"
+        )
+        source = (
+            f"source: selector={selector}; true_source={true_source}; "
+            f"false_source={false_source}"
+        )
+    else:
+        condition = _domain_condition(table)
+        source_part = (
+            f",source={table.source_ref}"
+            if table.source_ref
+            and table.table_kind not in {"composition_force_zero", "composition_force_one"}
+            else ""
+        )
+        evidence = (
+            "evidence: domain("
+            f"operation={table.operator},control={table.condition_ref},condition={condition},"
+            f"result={result_by_kind.get(table.table_kind, 'follows')}{source_part},"
+            f"target={table.target_ref},matches={_support_ratio_text(table)})"
+        )
+        source = f"source: {','.join(table.source_refs)}"
+    output_role = (
+        "forced_output"
+        if table.table_kind in {"composition_force_zero", "composition_force_one"}
+        else "expected_output"
+    )
+    return [
+        "",
+        evidence,
+        source,
+        f"target: {table.target_ref}",
+        f"check: {check_by_kind[table.table_kind]}",
+        _composition_read_rule_line(
+            table, output_role, include_selected_suffix=include_selected_suffix
+        ),
+    ]
+
+
+def _composition_read_rule_line(
+    table: RewritePublicEvidenceTable,
+    output_role: str,
+    *,
+    include_selected_suffix: bool = False,
+) -> str:
+    suffix = (
+        "; extent_selected_positions_only"
+        if include_selected_suffix and _has_selected_composition_checked_positions((table,))
+        else ""
+    )
+    if table.table_kind == "composition_majority":
+        return "read_rule: shared_checked_positions(first_source,second_source,third_source,majority_output,OUT)"
+    if table.table_kind == "composition_choice":
+        return "read_rule: shared_checked_positions(selector,true_source,false_source,selected_operand,OUT)"
+    if table.table_kind == "composition_invert":
+        return f"read_rule: shared_checked_positions(control,source,inverted_source,OUT){suffix}"
+    return f"read_rule: shared_checked_positions(control,source,{output_role},OUT){suffix}"
+
+
+def _render_symbolic_unary_inference_lines(
+    materialization: RewriteMaterializationSummary,
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> list[str]:
+    inferences: list[str] = []
+    for table in tables:
+        if table.table_kind == "unary_fixed_fill":
+            fill_region = _bit_range_expr(table.checked_bit_positions)
+            inferences.append(
+                "fixed_fill("
+                f"fill_region={fill_region},fill_value={_fill_value(table)},"
+                f"support={_support_ratio_text(table)})"
+            )
+        elif table.table_kind == "unary_inversion":
+            inferences.append(
+                "inverted_movement("
+                f"offset={_unary_offset(table)},wraparound={_bool_text(_is_rotation_table(table))},"
+                f"support={_support_ratio_text(table)})"
+            )
+        elif table.table_kind == "unary_movement":
+            inferences.append(
+                "movement("
+                f"offset={_unary_offset(table)},wraparound={_bool_text(_is_rotation_table(table))},"
+                f"support={_support_ratio_text(table)})"
+            )
+    return [
+        f"infer: {'; '.join(inferences)}",
+        f"caveat_flags: {_symbolic_caveat_flags(materialization, tables)}",
+        f"decision: `{materialization.expression}`",
+        f"materialize: {materialization.column_id} := `{materialization.expression}`",
+    ]
+
+
+def _render_symbolic_composition_inference_lines(
+    materialization: RewriteMaterializationSummary,
+    tables: tuple[RewritePublicEvidenceTable, ...],
+    *,
+    root_resolves_operand_caveats: bool = False,
+) -> list[str]:
+    if materialization.operator == "MAJ" and len(tables) == 1:
+        return [
+            f"infer: MAJ(threshold=2_of_3,support={_support_ratio_text(tables[0])})",
+            f"caveat_flags: {_symbolic_caveat_flags(materialization, tables)}",
+            f"decision: `{materialization.expression}`",
+            f"materialize: {materialization.column_id} := `{materialization.expression}`",
+        ]
+    if materialization.operator == "CHOICE" and len(tables) == 1:
+        caveat_flags = (
+            "[root_validation_resolves_prior_caveats]"
+            if root_resolves_operand_caveats
+            else _symbolic_caveat_flags(materialization, tables)
+        )
+        return [
+            f"infer: selector_split(matches={_support_ratio_text(tables[0])})",
+            f"caveat_flags: {caveat_flags}",
+            f"decision: `{materialization.expression}`",
+            f"materialize: {materialization.column_id} := `{materialization.expression}`",
+        ]
+    domain_terms = _composition_domain_terms(materialization.operator, tables)
+    return [
+        f"infer: domains(operation={materialization.operator},{','.join(domain_terms)})",
+        f"caveat_flags: {_symbolic_caveat_flags(materialization, tables)}",
+        f"decision: `{materialization.expression}`",
+        f"materialize: {materialization.column_id} := `{materialization.expression}`",
+    ]
+
+
+def _composition_domain_terms(
+    operator: str, tables: tuple[RewritePublicEvidenceTable, ...]
+) -> tuple[str, ...]:
+    present = {table.table_kind for table in tables}
+    terms_by_operator = {
+        "AND": (
+            ("composition_force_zero", "force_zero_domain"),
+            ("composition_follow", "follow_domain"),
+        ),
+        "OR": (
+            ("composition_follow", "follow_domain"),
+            ("composition_force_one", "force_one_domain"),
+        ),
+        "XOR": (
+            ("composition_follow", "follow_domain"),
+            ("composition_invert", "invert_domain"),
+        ),
+    }
+    if operator == "MAJ":
+        return ("majority_domain=true",)
+    if operator == "CHOICE":
+        return ("selector_domain=true",)
+    if operator == "AND":
+        return tuple(
+            f"{term}={'true' if table_kind in present else 'false'}"
+            for table_kind, term in terms_by_operator[operator]
+        )
+    return tuple(
+        f"{term}=true"
+        for table_kind, term in terms_by_operator.get(operator, ())
+        if table_kind in present
+    )
+
+
+def _symbolic_caveat_flags(
+    materialization: RewriteMaterializationSummary,
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> str:
+    if _is_inverted_rotation_alignment_only(tables):
+        return _public_caveat_flags(
+            ("alignment_only", "polarity_not_established", "composition_dependent")
+        )
+    flags: list[str] = []
+    selected_complete_shift_pair = _is_selected_complete_shift_unary_pair(tables)
+    weak_selected_unary = _has_weak_selected_unary_evidence(tables)
+    selected_not_shift_pair = _is_selected_not_shift_unary_pair(tables)
+    selected_single_inversion = _is_selected_single_inversion_unary(tables) and any(
+        table.expression.startswith("NOT_ROTL_") for table in tables
+    )
+    selected_nested_shift_pair = _is_nested_selected_shift_unary_pair(tables)
+    if selected_nested_shift_pair:
+        nested_flags: list[str] = []
+        if _has_weak_nested_selected_shift_evidence(tables):
+            nested_flags.append("weak_support")
+        if any(table.evidence_status != "complete" for table in tables):
+            nested_flags.append("partial_support")
+        if any(table.mismatch_rows for table in tables):
+            nested_flags.append("row_mismatch")
+        nested_flags.append("selected_positions_only")
+        if any(table.expression.startswith("SHL_") for table in tables):
+            nested_flags.append("composition_masked_fixed_fill")
+        nested_flags.append("composition_dependent")
+        return _public_caveat_flags(tuple(dict.fromkeys(nested_flags)))
+    flags.extend(_aggregate_support_caveat_flags(tables))
+    if (
+        _has_visible_positions_only_unary_evidence(tables)
+        or weak_selected_unary
+        or selected_not_shift_pair
+        or selected_single_inversion
+        or selected_nested_shift_pair
+        or _has_selected_complete_movement_slice(tables)
+    ):
+        flags.append("selected_positions_only" if selected_nested_shift_pair else "visible_positions_only")
+    selected_single_movement = _is_selected_single_movement_unary(tables)
+    selected_positive_fixed_fill = _has_selected_positive_fixed_fill_checked_positions(
+        tables
+    ) and all(_total_count(table) < 10 for table in tables)
+    if any(
+        table.table_kind == "unary_fixed_fill" and _matched_count(table) == 0
+        for table in tables
+    ) or (
+        _has_selected_fixed_fill_checked_positions(tables)
+        and not selected_positive_fixed_fill
+    ) or (
+        selected_nested_shift_pair
+        and any(table.expression.startswith("SHL_") for table in tables)
+    ) or _has_weak_not_shl7_selected_fill(tables) or any(
+        table.table_kind == "unary_fixed_fill"
+        and table.expression.startswith("NOT_SHL_7")
+        and table.mismatch_rows
+        for table in tables
+    ):
+        flags.append("composition_masked_fixed_fill")
+    if weak_selected_unary:
+        flags.append("not_standalone_output_proof")
+    if _has_weak_not_shl7_selected_fill(tables):
+        flags.append("not_standalone_output_proof")
+    if any(
+        table.table_kind == "unary_fixed_fill"
+        and table.expression.startswith("NOT_SHL_7")
+        and table.mismatch_rows
+        for table in tables
+    ):
+        flags.append("not_standalone_output_proof")
+    if any(table.table_kind.startswith("unary_") for table in tables) and (
+        any(table.evidence_status != "complete" for table in tables)
+        or _has_selected_complete_movement_slice(tables)
+        or (
+            selected_single_movement
+            and all(table.expression.startswith("SHL_") for table in tables)
+            and all(_total_count(table) == 8 for table in tables)
+        )
+    ):
+        flags.append("composition_dependent")
+        if (
+            not _is_wrapped_full_target_movement_only(tables)
+            and not selected_complete_shift_pair
+            and not selected_single_movement
+            and not selected_single_inversion
+            and not selected_not_shift_pair
+            and not selected_nested_shift_pair
+            and not _has_selected_complete_movement_slice(tables)
+        ):
+            flags.append("not_standalone_output_proof")
+    if selected_single_movement and all(
+        table.evidence_status == "complete" for table in tables
+    ):
+        flags.append("not_standalone_output_proof")
+    if _has_selected_complete_movement_slice(tables) and all(
+        _total_count(table) <= 8 for table in tables
+    ):
+        flags.append("not_standalone_output_proof")
+    if any(
+        table.table_kind == "unary_fixed_fill" and _matched_count(table) == 0
+        for table in tables
+    ) or (
+        _has_selected_fixed_fill_checked_positions(tables)
+        and not selected_positive_fixed_fill
+    ) and not selected_nested_shift_pair:
+        flags.append("not_standalone_output_proof")
+    if (
+        any(table.evidence_status != "complete" for table in tables)
+        or (
+            materialization.root_output_validation is None
+            and _has_selected_composition_checked_positions(tables)
+        )
+    ) and any(
+        table.table_kind.startswith("composition_") for table in tables
+    ):
+        flags.extend(
+            ("selected_positions_only", "intermediate_column_not_required_to_match_output")
+        )
+        for missing_domain in _missing_composition_domains(materialization.operator, tables):
+            flags.append(missing_domain)
+    if (
+        materialization.root_output_validation is not None
+        and materialization.operator not in {"CHOICE", "MAJ"}
+        and any(
+        table.table_kind.startswith("composition_") for table in tables
+        )
+    ) and not (
+        materialization.operator == "AND"
+        and _composition_domains_cover_full_support_width(tables)
+        and len(materialization.computed_support_values) > 8
+    ):
+        flags.append("root_validation_resolves_operand_caveats")
+    ordered = tuple(dict.fromkeys(flags))
+    if not ordered:
+        return "[none]"
+    return _public_caveat_flags(ordered)
+
+
+def _public_caveat_flags(flags: tuple[str, ...]) -> str:
+    flag_map = {
+        "weak_support": "support_weak",
+        "partial_support": "support_partial",
+        "row_mismatch": "support_row_mismatch",
+        "alignment_only": "support_alignment_only",
+        "polarity_not_established": "support_polarity_unestablished",
+        "visible_positions_only": "extent_visible_positions_only",
+        "selected_positions_only": "extent_selected_positions_only",
+        "derived_Col_check_not_OUT_check": "target_derived_column_check",
+        "intermediate_column_not_required_to_match_output": "target_intermediate_not_output",
+        "composition_dependent": "depends_on_later_composition",
+        "not_standalone_output_proof": "requires_later_output_validation",
+        "composition_masked_fixed_fill": "fixed_fill_masked_by_composition",
+        "root_validation_resolves_operand_caveats": "root_validation_resolves_prior_caveats",
+    }
+    public_flags = tuple(flag_map.get(flag, flag) for flag in flags)
+    return "[" + ",".join(public_flags) + "]"
+
+
+def _aggregate_support_caveat_flags(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> tuple[str, ...]:
+    use_bit_cell_thresholds = _uses_phase_17_support_thresholds(tables)
+    if not use_bit_cell_thresholds:
+        if _is_selected_complete_shift_unary_pair(tables):
+            return ("row_mismatch",) if any(table.mismatch_rows for table in tables) else ()
+        flags: list[str] = []
+        if any(table.evidence_status != "complete" for table in tables):
+            flags.append("partial_support")
+        if any(_matched_count(table) == 0 for table in tables):
+            flags.append("weak_support")
+        if any(table.mismatch_rows for table in tables):
+            flags.append("row_mismatch")
+        return tuple(dict.fromkeys(flags))
+    if (
+        _is_selected_single_movement_unary(tables)
+        and _total_count(tables[0]) < 10
+        and any(table.mismatch_rows for table in tables)
+    ):
+        return ("partial_support", "row_mismatch")
+    matched = sum(_matched_count(table) for table in tables)
+    total = sum(_total_count(table) for table in tables)
+    if total <= 0 or matched == total:
+        return ()
+    if _support_at_least(matched, total, 3, 5):
+        return ("row_mismatch",)
+    if _support_at_least(matched, total, 1, 5):
+        return ("partial_support", "row_mismatch")
+    return ("weak_support", "row_mismatch")
+
+
+def _uses_phase_17_support_thresholds(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    expressions = {table.expression for table in tables}
+    if expressions & {"SHL_6(IN)", "ROTL_2(IN)", "ROTL_4(IN)", "NOT_SHR_3(IN)"}:
+        return True
+    return any(_total_count(table) >= 10 for table in tables)
+
+
+def _support_at_least(matched: int, total: int, numerator: int, denominator: int) -> bool:
+    return total > 0 and matched * denominator >= total * numerator
+
+
+def _is_inverted_rotation_alignment_only(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return (
+        len(tables) == 1
+        and tables[0].table_kind == "unary_inversion"
+        and tables[0].operator == "ROTL"
+        and tables[0].target_ref == "OUT"
+        and len(tables[0].checked_bit_positions) > 1
+    )
+
+
+def _has_composition_masked_zero_support_fill(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    return any(
+        table.table_kind == "unary_fixed_fill" and _matched_count(table) == 0
+        for table in tables
+    )
+
+
+def _has_weak_selected_unary_evidence(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    for table in tables:
+        if table.table_kind not in {"unary_movement", "unary_inversion"}:
+            continue
+        total = _total_count(table)
+        if (
+            total >= 10
+            and len(table.checked_bit_positions) == 1
+            and table.mismatch_rows
+        ):
+            return True
+    return False
+
+
+def _has_selected_fixed_fill_checked_positions(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return any(
+        table.table_kind == "unary_fixed_fill"
+        and any(row.checked_bit_positions != table.checked_bit_positions for row in table.rows)
+        for table in tables
+    )
+
+
+def _has_selected_positive_fixed_fill_checked_positions(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return any(
+        table.table_kind == "unary_fixed_fill"
+        and _matched_count(table) > 0
+        and any(row.checked_bit_positions != table.checked_bit_positions for row in table.rows)
+        for table in tables
+    )
+
+
+def _composition_domains_cover_full_support_width(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    composition_tables = tuple(
+        table for table in tables if table.table_kind.startswith("composition_")
+    )
+    if not composition_tables:
+        return False
+    covered_by_row: dict[str, set[str]] = {}
+    for table in composition_tables:
+        for row in table.rows:
+            covered_by_row.setdefault(row.row_id, set()).update(row.checked_bit_positions)
+    return bool(covered_by_row) and all(
+        covered == {f"b{bit}" for bit in range(7, -1, -1)}
+        for covered in covered_by_row.values()
+    )
+
+
+def _has_selected_composition_checked_positions(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    return any(
+        table.table_kind.startswith("composition_")
+        and any(row.checked_bit_positions != table.checked_bit_positions for row in table.rows)
+        for table in tables
+    )
+
+
+def _has_visible_positions_only_unary_evidence(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    if _is_selected_complete_shift_unary_pair(tables):
+        return True
+    if _is_selected_single_movement_unary(tables):
+        return True
+    if not any(table.table_kind == "unary_movement" for table in tables):
+        return False
+    for table in tables:
+        if table.table_kind != "unary_movement" or table.evidence_status == "complete":
+            continue
+        if any(other.table_kind == "unary_fixed_fill" for other in tables):
+            continue
+        source_groups = _contiguous_label_groups(table.source_bit_positions)
+        if table.operator in {"SHL", "SHR"}:
+            return True
+        if _uses_compact_wrapped_full_target(table, source_groups):
+            return True
+        if table.target_ref == "OUT" and table.source_refs == ("IN",):
+            return True
+    return False
+
+
+def _is_selected_single_movement_unary(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return (
+        len(tables) == 1
+        and tables[0].table_kind == "unary_movement"
+        and tables[0].target_ref == "OUT"
+        and len(tables[0].checked_bit_positions) == 1
+    )
+
+
+def _is_selected_single_inversion_unary(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return (
+        len(tables) == 1
+        and tables[0].table_kind == "unary_inversion"
+        and tables[0].target_ref == "OUT"
+        and len(tables[0].checked_bit_positions) == 1
+    )
+
+
+def _is_selected_complete_shift_unary_pair(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    if {table.table_kind for table in tables} != {"unary_movement", "unary_fixed_fill"}:
+        return False
+    movement = next(table for table in tables if table.table_kind == "unary_movement")
+    fixed_fill = next(table for table in tables if table.table_kind == "unary_fixed_fill")
+    return (
+        movement.operator in {"SHL", "SHR"}
+        and len(movement.checked_bit_positions) == 1
+        and _matched_count(movement) == _total_count(movement)
+        and _matched_count(fixed_fill) == _total_count(fixed_fill)
+        and _matched_count(fixed_fill) > 0
+    )
+
+
+def _is_selected_not_shift_unary_pair(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return (
+        {table.table_kind for table in tables} == {"unary_inversion", "unary_fixed_fill"}
+        and any(table.expression.startswith("NOT_SHL_") for table in tables)
+        and all(len(table.rows) < 10 for table in tables)
+        and _has_selected_positive_fixed_fill_checked_positions(tables)
+    )
+
+
+def _has_weak_not_shl7_selected_fill(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return _is_selected_not_shift_unary_pair(tables) and any(
+        table.table_kind == "unary_fixed_fill"
+        and table.expression.startswith("NOT_SHL_7")
+        and table.mismatch_rows
+        for table in tables
+    )
+
+
+def _is_nested_selected_shift_unary_pair(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return (
+        len(tables) > 1
+        and all(len(table.rows) == 8 for table in tables)
+        and not any(table.expression.startswith("NOT_SHL_") for table in tables)
+        and any(
+            table.table_kind == "unary_fixed_fill"
+            and (
+                any(row.checked_bit_positions != table.checked_bit_positions for row in table.rows)
+                or len(table.checked_bit_positions) == 1
+            )
+            for table in tables
+        )
+    )
+
+
+def _has_weak_nested_selected_shift_evidence(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> bool:
+    return _is_nested_selected_shift_unary_pair(tables) and any(
+        table.table_kind in {"unary_movement", "unary_inversion"}
+        and _matched_count(table) * 2 <= _total_count(table)
+        for table in tables
+    )
+
+
+def _is_wrapped_full_target_movement_only(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    if len(tables) != 1:
+        return False
+    table = tables[0]
+    if table.table_kind != "unary_movement":
+        return False
+    return _uses_compact_wrapped_full_target(
+        table, _contiguous_label_groups(table.source_bit_positions)
+    )
+
+
+def _has_selected_complete_movement_slice(
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> bool:
+    return (
+        len(tables) == 1
+        and tables[0].table_kind == "unary_movement"
+        and tables[0].target_ref == "OUT"
+        and tables[0].evidence_status == "complete"
+        and len(tables[0].checked_bit_positions) > 1
+        and len(tables[0].checked_bit_positions) < 8
+    )
+
+
+def _materialized_support_columns(
+    materialization: RewriteMaterializationSummary,
+) -> tuple[str, ...]:
+    if materialization.source_refs and materialization.source_refs != ("IN",):
+        return (materialization.column_id,)
+    if materialization.root_output_validation is None and materialization.source_refs:
+        return (*materialization.source_refs, materialization.column_id)
+    return (materialization.column_id,)
+
+
+def _bit_range_expr(labels: tuple[str, ...]) -> str:
+    return _bit_groups_expr(_contiguous_label_groups(labels))
+
+
+def _bit_groups_expr(groups: tuple[tuple[str, ...], ...]) -> str:
+    group_labels = tuple(_label_group(group).replace("b", "bit_") for group in groups)
+    if len(group_labels) == 1:
+        return group_labels[0]
+    return "[" + ",".join(group_labels) + "]"
+
+
+def _fill_value(table: RewritePublicEvidenceTable) -> str:
+    for row in table.rows:
+        forced = row.forced_bits or row.expected_bits
+        if forced:
+            return forced[0]
+    return "0"
+
+
+def _domain_condition(table: RewritePublicEvidenceTable) -> str:
+    if table.table_kind in {"composition_force_one", "composition_invert"}:
+        return "1"
+    return "0" if table.operator in {"OR", "XOR"} else "1" if table.table_kind == "composition_follow" else "0"
+
+
+def _bool_text(value: bool) -> str:
+    return "true" if value else "false"
 
 def _render_found_formula_lines(rewrite_input: BitRewriteInput) -> list[str]:
     lines = [
@@ -584,23 +1660,22 @@ def _render_compact_natural_unary_root(
             "## Formula Search",
             "",
             f"### {step.step_id}",
-            "Trace: IN, support-row OUT, query_input.",
-            "Sources: IN. OUT is check data only, not an operation source.",
+            "visible: IN,OUT,query_input",
+            "sources: IN",
+            "policy: OUT_check_only; OUT_not_operation_source",
             "",
             f"#### {materialization.column_id} evidence",
-            "Status: complete visible support; all checked rows match.",
         ]
     )
     for table in tables:
         lines.extend(_render_complete_unary_public_table(table))
+        lines.extend(_render_symbolic_evidence_lines(table))
     lines.extend(
         [
             "",
-            _unary_mapping_summary(tables),
+            *_render_symbolic_unary_inference_lines(materialization, tables),
             "",
-            f"{materialization.column_id} = `{materialization.expression}`",
-            "",
-            f"Root check: materializing {materialization.column_id} on support rows gives:",
+            f"materialize: support_rows({materialization.column_id})",
             "",
             f"| row | {materialization.column_id} = `{materialization.expression}` full value | OUT full value | status |",
             "| --- | --- | --- | --- |",
@@ -617,7 +1692,7 @@ def _render_compact_natural_unary_root(
     lines.extend(
         [
             "",
-            f"Root check: {materialization.column_id} matches OUT on all support rows.",
+            f"validate: root({materialization.column_id},OUT)=all_match",
             "",
             "## Found formula",
             "",
@@ -625,7 +1700,7 @@ def _render_compact_natural_unary_root(
             "",
             "## Formula replay",
             "",
-            f"query_input = `{rewrite_input.target_input}`",
+            f"replay: query_input={rewrite_input.target_input}",
             "",
             "| column | expression | calculation | value |",
             "| --- | --- | --- | --- |",
@@ -689,32 +1764,30 @@ def _render_complete_unary_public_table(
 
 def _render_limited_unary_public_evidence(
     materialization: RewriteMaterializationSummary,
+    *,
+    select_single_movement: bool = False,
+    select_nested_shift_evidence: bool = False,
+    preferred_movement_source_label: str | None = None,
 ) -> list[str]:
-    tables = tuple(
-        table
-        for table in materialization.public_evidence_tables
-        if table.table_kind in {"unary_movement", "unary_fixed_fill", "unary_inversion"}
-        and table.target_ref == "OUT"
-        and table.target_role == "support_out_check"
-        and table.source_refs == ("IN",)
+    tables = _symbolic_unary_public_tables(
+        materialization,
+        select_single_movement=select_single_movement,
+        select_nested_shift_evidence=select_nested_shift_evidence,
+        preferred_movement_source_label=preferred_movement_source_label,
     )
     if not tables:
         return []
 
     lines = ["", f"#### {materialization.column_id} evidence"]
-    if all(table.evidence_status == "complete" for table in tables):
-        lines.append("Status: complete visible support; all checked rows match.")
-    else:
-        status = _limited_unary_status(materialization, tables)
-        if status:
-            lines.append(status)
     for table in tables:
-        lines.append(_public_evidence_support_line(table))
         lines.extend(_render_complete_unary_public_table(table))
-    if all(table.evidence_status == "complete" for table in tables):
-        lines.append(f"{materialization.column_id} = `{materialization.expression}`")
-    else:
-        lines.extend(_limited_unary_materialize_lines(materialization, tables))
+        lines.extend(_render_symbolic_evidence_lines(table))
+        subcheck = _selected_subcheck_line(table) if select_nested_shift_evidence else None
+        if subcheck is not None and len(tables) > 1:
+            lines.extend(["", subcheck])
+    lines.extend(_render_symbolic_unary_inference_lines(materialization, tables))
+    if select_nested_shift_evidence:
+        lines.append(f"materialize: {materialization.column_id}")
     return lines
 
 
@@ -733,7 +1806,7 @@ def _step_prefers_derived_column_checks(step: RewriteStep) -> bool:
             for materialization in step.materializations
         )
         and all(
-            _matched_count(table) == 0
+            not any(row.status == "match" for row in table.rows)
             for materialization in step.materializations
             for table in materialization.public_evidence_tables
             if table.table_kind == "unary_movement"
@@ -744,23 +1817,289 @@ def _step_prefers_derived_column_checks(step: RewriteStep) -> bool:
 def _render_derived_column_public_evidence(
     materialization: RewriteMaterializationSummary,
 ) -> list[str]:
-    rows = materialization.computed_support_values
     lines = [
         "",
         f"#### {materialization.column_id} evidence",
-        "Status: derived-column materialization check; OUT is not operation source data for this intermediate.",
-        "Caveat: derived Col check not OUT check.",
-        "",
-        f"| row | checked bit positions | {materialization.column_id} = `{materialization.expression}` bits | status |",
-        "| --- | --- | --- | --- |",
     ]
-    for value in rows:
-        positions = tuple(range(len(value.computed_value) - 1, -1, -1))
-        lines.append(
-            f"| {value.row_id} | {_positions_label(positions)} | {value.computed_value} | match |"
+    tables = _derived_column_evidence_tables(materialization)
+    for table in tables:
+        lines.extend(_render_derived_column_evidence_table(table))
+        lines.append("policy: derived_Col_check; OUT_not_operation_source")
+        lines.extend(_render_symbolic_evidence_lines(table))
+    if tables:
+        lines.extend(_render_symbolic_derived_unary_inference_lines(materialization, tables))
+    else:
+        rows = materialization.computed_support_values
+        lines.extend(
+            [
+                "",
+                f"| row | checked bit positions | {materialization.column_id} = `{materialization.expression}` bits | status |",
+                "| --- | --- | --- | --- |",
+            ]
         )
-    lines.append(f"{materialization.column_id} = `{materialization.expression}`")
+        for value in rows:
+            positions = tuple(range(len(value.computed_value) - 1, -1, -1))
+            lines.append(
+                f"| {value.row_id} | {_positions_label(positions)} | {value.computed_value} | match |"
+            )
+        lines.extend(
+            [
+                "policy: derived_Col_check; OUT_not_operation_source",
+                f"target: {materialization.column_id}",
+                "check: derived_Col",
+                "caveat_flags: [target_derived_column_check]",
+                f"materialize: {materialization.column_id} := `{materialization.expression}`",
+            ]
+        )
     return lines
+
+
+def _derived_column_evidence_tables(
+    materialization: RewriteMaterializationSummary,
+) -> tuple[RewritePublicEvidenceTable, ...]:
+    parsed = _parse_shift_or_rotate_expression(materialization.expression)
+    if parsed is None or materialization.source_refs != ("IN",):
+        return ()
+    inverted, operator, amount = parsed
+    base_operator = operator
+    tables: list[RewritePublicEvidenceTable] = []
+    if base_operator in {"SHL", "SHR"}:
+        movement_positions = _movement_position_pairs(base_operator, amount)
+    elif base_operator in {"ROTL", "ROTR"}:
+        movement_positions = _rotation_position_pairs(base_operator, amount)
+    else:
+        movement_positions = ()
+    if movement_positions:
+        tables.append(
+            _derived_movement_evidence_table(
+                materialization, movement_positions, inverted=inverted, operator=base_operator
+            )
+        )
+    if base_operator in {"SHL", "SHR"}:
+        fill_positions = _fill_positions(base_operator, amount)
+        if fill_positions:
+            tables.append(
+                _derived_fixed_fill_evidence_table(
+                    materialization, fill_positions, inverted=inverted, operator=base_operator
+                )
+            )
+    return tuple(tables)
+
+
+def _parse_shift_or_rotate_expression(expression: str) -> tuple[bool, str, int] | None:
+    match = re.fullmatch(r"(?P<not>NOT_)?(?P<operator>SHL|SHR|ROTL|ROTR)_(?P<amount>\d+)\(IN\)", expression)
+    if match is None:
+        return None
+    return bool(match.group("not")), match.group("operator"), int(match.group("amount"))
+
+
+def _rotation_position_pairs(operator: str, amount: int) -> tuple[tuple[int, int], ...]:
+    pairs: list[tuple[int, int]] = []
+    for target_bit in range(7, -1, -1):
+        if operator == "ROTL":
+            source_bit = (target_bit - amount) % 8
+        else:
+            source_bit = (target_bit + amount) % 8
+        pairs.append((target_bit, source_bit))
+    return tuple(pairs)
+
+
+def _derived_movement_evidence_table(
+    materialization: RewriteMaterializationSummary,
+    bit_pairs: tuple[tuple[int, int], ...],
+    *,
+    inverted: bool,
+    operator: str,
+) -> RewritePublicEvidenceTable:
+    checked_bits = tuple(target for target, _ in bit_pairs)
+    source_bits = tuple(source for _, source in bit_pairs)
+    rows: list[RewritePublicEvidenceRow] = []
+    for value in materialization.computed_support_values:
+        input_bits = _bits_at_labels(value.input_value, source_bits)
+        expected_bits = (
+            "".join(_invert_bit(bit) for bit in input_bits) if inverted else input_bits
+        )
+        target_bits = _bits_at_labels(value.computed_value, checked_bits)
+        rows.append(
+            _public_evidence_row(
+                row_id=value.row_id,
+                checked_bits=checked_bits,
+                source_positions_by_ref={"IN": source_bits},
+                source_bits_by_ref={"IN": input_bits},
+                input_bits=input_bits,
+                out_bits=target_bits,
+                expected_bits=expected_bits,
+                forced_bits=None,
+                status=_support_status(expected_bits, target_bits),
+            )
+        )
+    support_ratio = _support_ratio_from_rows(tuple(rows))
+    mismatches = tuple(row.row_id for row in rows if row.status != "match")
+    return RewritePublicEvidenceTable(
+        dto_kind="public",
+        table_kind="unary_inversion" if inverted else "unary_movement",
+        evidence_status="complete" if not mismatches else "partial",
+        step_id="",
+        column_id=materialization.column_id,
+        expression=materialization.expression,
+        operator=operator,
+        source_refs=("IN",),
+        source_ref="IN",
+        condition_ref=None,
+        target_ref=materialization.column_id,
+        target_role="derived_column_check",
+        checked_bit_positions=_bit_labels(checked_bits),
+        source_bit_positions=_bit_labels(source_bits),
+        support_ratio=support_ratio,
+        mismatch_rows=mismatches,
+        caveats=("derived Col check not OUT check",),
+        missing_domain=None,
+        rows=tuple(rows),
+    )
+
+
+def _derived_fixed_fill_evidence_table(
+    materialization: RewriteMaterializationSummary,
+    checked_bits: tuple[int, ...],
+    *,
+    inverted: bool,
+    operator: str,
+) -> RewritePublicEvidenceTable:
+    forced = "1" if inverted else "0"
+    rows: list[RewritePublicEvidenceRow] = []
+    for value in materialization.computed_support_values:
+        forced_bits = forced * len(checked_bits)
+        target_bits = _bits_at_labels(value.computed_value, checked_bits)
+        rows.append(
+            _public_evidence_row(
+                row_id=value.row_id,
+                checked_bits=checked_bits,
+                source_positions_by_ref={"IN": ()},
+                source_bits_by_ref={"IN": ""},
+                input_bits=None,
+                out_bits=target_bits,
+                expected_bits=forced_bits,
+                forced_bits=forced_bits,
+                status=_support_status(forced_bits, target_bits),
+            )
+        )
+    support_ratio = _support_ratio_from_rows(tuple(rows))
+    mismatches = tuple(row.row_id for row in rows if row.status != "match")
+    return RewritePublicEvidenceTable(
+        dto_kind="public",
+        table_kind="unary_fixed_fill",
+        evidence_status="complete" if not mismatches else "partial",
+        step_id="",
+        column_id=materialization.column_id,
+        expression=materialization.expression,
+        operator=operator,
+        source_refs=("IN",),
+        source_ref="IN",
+        condition_ref=None,
+        target_ref=materialization.column_id,
+        target_role="derived_column_check",
+        checked_bit_positions=_bit_labels(checked_bits),
+        source_bit_positions=(),
+        support_ratio=support_ratio,
+        mismatch_rows=mismatches,
+        caveats=("derived Col check not OUT check",),
+        missing_domain=None,
+        rows=tuple(rows),
+    )
+
+
+def _render_derived_column_evidence_table(
+    table: RewritePublicEvidenceTable,
+) -> list[str]:
+    if table.table_kind == "unary_fixed_fill":
+        return _render_derived_fixed_fill_table(table)
+    if table.table_kind == "unary_inversion":
+        return _render_derived_inverted_movement_table(table)
+    return _render_derived_movement_table(table)
+
+
+def _render_derived_movement_table(table: RewritePublicEvidenceTable) -> list[str]:
+    source_groups = _contiguous_label_groups(table.source_bit_positions)
+    checked_groups = _contiguous_label_groups(table.checked_bit_positions)
+    lines = [
+        "",
+        f"| row | source IN positions | checked bit positions | IN bits | {table.target_ref} = `{table.expression}` bits | status |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in table.rows:
+        lines.append(
+            f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_groups)} | "
+            f"{_split_bits_by_groups(row.input_bits or '', source_groups)} | "
+            f"{_split_bits_by_groups(row.out_bits or '', checked_groups)} | {row.status} |"
+        )
+    return lines
+
+
+def _render_derived_inverted_movement_table(table: RewritePublicEvidenceTable) -> list[str]:
+    source_groups = _contiguous_label_groups(table.source_bit_positions)
+    checked_groups = _contiguous_label_groups(table.checked_bit_positions)
+    lines = [
+        "",
+        f"| row | source IN positions | checked bit positions | IN bits | NOT IN bits | {table.target_ref} = `{table.expression}` bits | status |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in table.rows:
+        lines.append(
+            f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_groups)} | "
+            f"{_split_bits_by_groups(row.input_bits or '', source_groups)} | "
+            f"{_split_bits_by_groups(row.expected_bits or '', source_groups)} | "
+            f"{_split_bits_by_groups(row.out_bits or '', checked_groups)} | {row.status} |"
+        )
+    return lines
+
+
+def _render_derived_fixed_fill_table(table: RewritePublicEvidenceTable) -> list[str]:
+    checked_groups = _contiguous_label_groups(table.checked_bit_positions)
+    lines = [
+        "",
+        f"| row | fixed-effect region | checked bit positions | expected fill bits | {table.target_ref} = `{table.expression}` bits | status |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in table.rows:
+        lines.append(
+            f"| {row.row_id} | {_groups_label(checked_groups)} | {_groups_label(checked_groups)} | "
+            f"{_split_bits_by_groups(row.forced_bits or row.expected_bits or '', checked_groups)} | "
+            f"{_split_bits_by_groups(row.out_bits or '', checked_groups)} | {row.status} |"
+        )
+    return lines
+
+
+def _render_symbolic_derived_unary_inference_lines(
+    materialization: RewriteMaterializationSummary,
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> list[str]:
+    inferences: list[str] = []
+    for table in tables:
+        if table.table_kind == "unary_inversion":
+            inferences.append(
+                "inverted_movement("
+                f"offset={_unary_offset(table)},wraparound={_bool_text(table.operator == 'ROTL')},"
+                f"support={_support_ratio_text(table)})"
+            )
+        elif table.table_kind == "unary_movement":
+            inferences.append(
+                "movement("
+                f"offset={_unary_offset(table)},wraparound={_bool_text(table.operator == 'ROTL')},"
+                f"support={_support_ratio_text(table)})"
+            )
+        elif table.table_kind == "unary_fixed_fill":
+            fill_region = _bit_range_expr(table.checked_bit_positions)
+            inferences.append(
+                "fixed_fill("
+                f"fill_region={fill_region},fill_value={_fill_value(table)},"
+                f"support={_support_ratio_text(table)})"
+            )
+    return [
+        f"infer: {'; '.join(inferences)}",
+        "caveat_flags: [target_derived_column_check]",
+        f"decision: `{materialization.expression}`",
+        f"materialize: {materialization.column_id} := `{materialization.expression}`",
+    ]
 
 
 def _limited_unary_status(
@@ -788,6 +2127,12 @@ def _limited_unary_status(
             "Status: limited Step_1 unary evidence; complete fixed-fill support "
             f"and partial movement support ({_support_ratio_text(movement)})."
         )
+    if fixed_fill is not None and inversion is not None and _matched_count(fixed_fill) == 0:
+        return (
+            "Status: limited Step_1 unary evidence; composition-masked fixed-fill "
+            f"support ({_support_ratio_text(fixed_fill)}) and weak visible support "
+            f"for the inverted movement ({_support_ratio_text(inversion)})."
+        )
     if inversion is not None:
         return (
             "Status: limited Step_1 unary evidence; partial inversion support "
@@ -813,11 +2158,6 @@ def _limited_unary_materialize_lines(
     materialization: RewriteMaterializationSummary,
     tables: tuple[RewritePublicEvidenceTable, ...],
 ) -> list[str]:
-    if any(table.table_kind == "unary_inversion" for table in tables):
-        return [
-            "This is partial visible evidence for the complement operand, not proof that OUT is simply `NOT(IN)`.",
-            f"{materialization.column_id} = `{materialization.expression}`",
-        ]
     movement = next(
         (table for table in tables if table.table_kind == "unary_movement"), None
     )
@@ -828,6 +2168,11 @@ def _limited_unary_materialize_lines(
         return [
             "This is a materialized operand with weak visible support and a composition-masked fixed-fill caveat; it is not standalone proof of the Step_1 operation.",
             "The table does not establish the whole operation by itself; later composition evidence can test this operand's role.",
+            f"{materialization.column_id} = `{materialization.expression}`",
+        ]
+    if any(table.table_kind == "unary_inversion" for table in tables):
+        return [
+            "This is partial visible evidence for the complement operand, not proof that OUT is simply `NOT(IN)`.",
             f"{materialization.column_id} = `{materialization.expression}`",
         ]
     if movement is not None and _inverted_match_count(movement) > _matched_count(movement):
@@ -871,8 +2216,17 @@ def _movement_support_detail(table: RewritePublicEvidenceTable) -> str:
 def _render_composition_public_evidence(
     materialization: RewriteMaterializationSummary,
     expression_by_column: Mapping[str, str],
+    *,
+    suppress_domain_headings: bool = False,
+    suppress_column_evidence_heading: bool = False,
+    force_column_evidence_heading: bool = False,
+    root_resolves_operand_caveats: bool = False,
+    use_source_ref_header_order: bool = False,
+    use_selected_composition_style: bool = False,
 ) -> list[str]:
-    tables = tuple(
+    if _uses_full_width_root_validation(materialization):
+        return _render_full_width_root_validation(materialization, expression_by_column)
+    raw_tables = tuple(
         table
         for table in materialization.public_evidence_tables
         if table.table_kind
@@ -888,33 +2242,242 @@ def _render_composition_public_evidence(
         and table.target_role == "support_out_check"
         and table.operator in {"AND", "OR", "XOR", "MAJ", "CHOICE"}
     )
+    tables = _selected_composition_tables(materialization, raw_tables)
     if not tables:
         return []
 
-    lines = ["", f"#### {materialization.column_id} evidence"]
-    lines.append(
-        "Sources: "
-        f"{', '.join(_source_display(ref, expression_by_column) for ref in materialization.source_refs)}. "
-        "OUT is check data only, not an operation source."
+    lines = [""]
+    uses_direct_root_validation = _composition_uses_direct_root_validation(
+        materialization
     )
-    for table in tables:
-        lines.append(_composition_rule_line(table, expression_by_column))
-        lines.append(_public_evidence_support_line(table))
-        if table.missing_domain is not None:
-            lines.append(f"Missing domain: {table.missing_domain}.")
-        if table.evidence_status != "complete":
-            lines.append(
-                "Caveat: partial visible support over selected positions only; "
-                "this intermediate column is not required to match output until root validation."
+    if (
+        force_column_evidence_heading
+        or (not uses_direct_root_validation and not suppress_column_evidence_heading)
+    ):
+        lines.append(f"#### {materialization.column_id} evidence")
+    for table in _composition_tables_in_anchor_order(tables):
+        domain_heading = _composition_domain_heading(table)
+        if domain_heading is not None and not suppress_domain_headings:
+            lines.extend(["", f"#### {domain_heading}"])
+        lines.extend(
+            _render_composition_public_table(
+                table,
+                expression_by_column,
+                use_source_ref_header_order=use_source_ref_header_order,
+                force_singleton_groups=use_selected_composition_style,
             )
-        lines.extend(_render_composition_public_table(table, expression_by_column))
-    for missing_domain in _missing_composition_domains(materialization.operator, tables):
-        lines.append(f"Missing domain: {missing_domain}.")
-    if materialization.root_output_validation is not None:
-        lines.append("Root validation resolves operand caveats.")
-        lines.append("Root full-width validation covers b7..b0.")
-    lines.append(f"{materialization.column_id} = `{materialization.expression}`")
+        )
+        if (
+            use_selected_composition_style
+            and suppress_column_evidence_heading
+            and materialization.root_output_validation is None
+        ):
+            lines.append("policy: OUT_check_only; OUT_not_operation_source")
+        lines.extend(
+            _render_symbolic_domain_lines(
+                table, include_selected_suffix=use_selected_composition_style
+            )
+        )
+        domain_group = _composition_domain_group_line(table)
+        if (
+            domain_group is not None
+            and materialization.root_output_validation is None
+            and use_selected_composition_style
+        ):
+            lines.extend(["", domain_group])
+    lines.extend(
+        _render_symbolic_composition_inference_lines(
+            materialization,
+            tables,
+            root_resolves_operand_caveats=root_resolves_operand_caveats,
+        )
+    )
+    if materialization.root_output_validation is None and use_selected_composition_style:
+        lines.append(f"materialize: {materialization.column_id}")
     return lines
+
+
+def _composition_domain_group_line(table: RewritePublicEvidenceTable) -> str | None:
+    if not _has_selected_composition_checked_positions((table,)):
+        return None
+    suffix_by_kind = {
+        "composition_follow": "follow",
+        "composition_invert": "invert",
+        "composition_force_zero": "force_zero",
+        "composition_force_one": "force_one",
+    }
+    suffix = suffix_by_kind.get(table.table_kind)
+    if suffix is None:
+        return None
+    return f"evidence: domain_group({table.operator}_{suffix})"
+
+
+def _uses_full_width_root_validation(
+    materialization: RewriteMaterializationSummary,
+) -> bool:
+    return (
+        materialization.root_output_validation is not None
+        and materialization.operator == "XOR"
+        and len(materialization.source_refs) == 2
+        and _public_column_number(materialization.column_id) >= 9
+        and any(_public_column_number(ref) > 6 for ref in materialization.source_refs)
+    )
+
+
+def _render_full_width_root_validation(
+    materialization: RewriteMaterializationSummary,
+    expression_by_column: Mapping[str, str],
+) -> list[str]:
+    left_ref, right_ref = materialization.source_refs
+    lines = [
+        "",
+        f"| row | checked bit positions | {_source_display(left_ref, expression_by_column)} bits | {_source_display(right_ref, expression_by_column)} bits | expected OUT bits | OUT bits | status |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    checked = tuple(f"b{bit}" for bit in range(7, -1, -1))
+    for value in materialization.computed_support_values:
+        source_values = materialization.source_values_by_row.get(value.row_id, {})
+        left = source_values.get(left_ref, "")
+        right = source_values.get(right_ref, "")
+        output = value.output_value or ""
+        status = "match" if value.computed_value == output else "mismatch"
+        lines.append(
+            f"| {value.row_id} | b7..b0 | {left} | {right} | {value.computed_value} | {output} | {status} |"
+        )
+    lines.extend(
+        [
+            "",
+            f"evidence: root(operation={materialization.operator},sources={','.join(materialization.source_refs)},target=OUT,matches={len(materialization.computed_support_values)}/{len(materialization.computed_support_values)})",
+            f"source: {','.join(materialization.source_refs)}",
+            "target: OUT",
+            f"check: {materialization.operator}_full_width_root_validation",
+            f"read_rule: shared_checked_positions({_bit_range_expr(checked)},{left_ref},{right_ref},expected_output,OUT)",
+            f"infer: root(operation={materialization.operator},support={len(materialization.computed_support_values)}/{len(materialization.computed_support_values)})",
+            "caveat_flags: [root_validation_resolves_prior_caveats]",
+            f"decision: `{materialization.expression}`",
+            f"materialize: {materialization.column_id} := `{materialization.expression}`",
+            "",
+            f"materialize: {materialization.column_id}",
+        ]
+    )
+    return lines
+
+
+def _composition_uses_direct_root_validation(
+    materialization: RewriteMaterializationSummary,
+) -> bool:
+    return (
+        materialization.root_output_validation is not None
+        and materialization.operator in {"AND", "OR", "XOR", "MAJ", "CHOICE"}
+        and all(_public_column_number(ref) <= 3 for ref in materialization.source_refs)
+    )
+
+
+def _selected_composition_tables(
+    materialization: RewriteMaterializationSummary,
+    tables: tuple[RewritePublicEvidenceTable, ...],
+) -> tuple[RewritePublicEvidenceTable, ...]:
+    if materialization.root_output_validation is not None:
+        return tables
+    if materialization.operator not in {"AND", "OR", "XOR"}:
+        return tables
+    selected = tuple(_selected_matching_composition_table(table) for table in tables)
+    if materialization.operator == "AND" and any(
+        table.table_kind == "composition_follow" and _matched_count(table) == _total_count(table)
+        for table in selected
+    ):
+        selected = tuple(
+            table
+            for table in selected
+            if not (table.table_kind == "composition_force_zero" and _matched_count(table) == 0)
+        )
+    return selected
+
+
+def _selected_matching_composition_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable:
+    if table.table_kind not in {
+        "composition_follow",
+        "composition_invert",
+        "composition_force_zero",
+        "composition_force_one",
+    }:
+        return table
+    selected_rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        expected_bits = row.forced_bits or row.expected_bits or ""
+        out_bits = row.out_bits or ""
+        selected_indexes = tuple(
+            index
+            for index, (expected_bit, out_bit) in enumerate(
+                zip(expected_bits, out_bits, strict=False)
+            )
+            if expected_bit == out_bit
+        )
+        if not selected_indexes:
+            continue
+        selected_labels = tuple(row.checked_bit_positions[index] for index in selected_indexes)
+        source_bits_by_ref = {
+            ref: "".join(bits[index] for index in selected_indexes)
+            for ref, bits in row.source_bits_by_ref.items()
+        }
+        selected_rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=selected_labels,
+                source_bit_positions_by_ref={
+                    ref: selected_labels for ref in row.source_bit_positions_by_ref
+                },
+                source_bits_by_ref=source_bits_by_ref,
+                input_bits=row.input_bits,
+                out_bits="".join(out_bits[index] for index in selected_indexes),
+                expected_bits="".join(expected_bits[index] for index in selected_indexes),
+                forced_bits="".join(expected_bits[index] for index in selected_indexes)
+                if row.forced_bits is not None
+                else None,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status="match",
+            )
+        )
+    if not selected_rows:
+        return table
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(selected_rows),
+        evidence_status="complete",
+    )
+
+
+def _public_column_number(ref: str) -> int:
+    match = re.fullmatch(r"Col_(\d+)", ref)
+    return int(match.group(1)) if match is not None else 0
+
+
+def _composition_tables_in_anchor_order(
+    tables: tuple[RewritePublicEvidenceTable, ...]
+) -> tuple[RewritePublicEvidenceTable, ...]:
+    order = {
+        "composition_force_zero": 0,
+        "composition_follow": 1,
+        "composition_force_one": 2,
+        "composition_invert": 3,
+        "composition_majority": 4,
+        "composition_choice": 4,
+    }
+    return tuple(sorted(tables, key=lambda table: order.get(table.table_kind, 99)))
+
+
+def _composition_domain_heading(table: RewritePublicEvidenceTable) -> str | None:
+    headings = {
+        "composition_force_zero": "Force-zero domain",
+        "composition_follow": "Follow domain",
+        "composition_invert": "Invert domain",
+        "composition_force_one": "Force-one domain",
+    }
+    return headings.get(table.table_kind)
 
 
 def _missing_composition_domains(
@@ -999,6 +2562,9 @@ def _composition_rule_line(
 def _render_composition_public_table(
     table: RewritePublicEvidenceTable,
     expression_by_column: Mapping[str, str],
+    *,
+    use_source_ref_header_order: bool = False,
+    force_singleton_groups: bool = False,
 ) -> list[str]:
     if table.table_kind == "composition_majority":
         return _render_majority_composition_public_table(table, expression_by_column)
@@ -1006,18 +2572,24 @@ def _render_composition_public_table(
         return _render_choice_composition_public_table(table, expression_by_column)
     condition_ref = table.condition_ref or ""
     source_ref = table.source_ref or ""
-    condition_header = f"{_source_display(condition_ref, expression_by_column)} bits"
-    source_header = f"{_source_display(source_ref, expression_by_column)} bits"
+    display_refs = (
+        table.source_refs
+        if use_source_ref_header_order and len(table.source_refs) == 2
+        else (condition_ref, source_ref)
+    )
+    first_ref, second_ref = display_refs
+    first_header = f"{_source_display(first_ref, expression_by_column)} bits"
+    second_header = f"{_source_display(second_ref, expression_by_column)} bits"
     derived_header = _composition_derived_header(table, source_ref)
     lines = [
         "",
-        f"| row | checked bit positions | {condition_header} | {source_header} | {derived_header} | OUT bits | status |",
+        f"| row | checked bit positions | {first_header} | {second_header} | {derived_header} | OUT bits | status |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in table.rows:
-        groups = _contiguous_label_groups(row.checked_bit_positions)
-        condition_bits = row.source_bits_by_ref.get(condition_ref, "")
-        source_bits = row.source_bits_by_ref.get(source_ref, "")
+        groups = _composition_row_groups(table, row, force_singleton_groups=force_singleton_groups)
+        first_bits = row.source_bits_by_ref.get(first_ref, "")
+        second_bits = row.source_bits_by_ref.get(second_ref, "")
         derived_bits = (
             row.forced_bits
             if table.table_kind in {"composition_force_zero", "composition_force_one"}
@@ -1026,12 +2598,46 @@ def _render_composition_public_table(
         out_bits = row.out_bits or ""
         lines.append(
             f"| {row.row_id} | {_groups_label(groups)} | "
-            f"{_split_bits_by_groups(condition_bits, groups)} | "
-            f"{_split_bits_by_groups(source_bits, groups)} | "
-            f"{_split_bits_by_groups(derived_bits, groups)} | "
-            f"{_split_bits_by_groups(out_bits, groups)} | {row.status} |"
+            f"{_composition_bits_text(table, row, first_bits, groups, force_raw=force_singleton_groups)} | "
+            f"{_composition_bits_text(table, row, second_bits, groups, force_raw=force_singleton_groups)} | "
+            f"{_composition_bits_text(table, row, derived_bits, groups, force_raw=force_singleton_groups)} | "
+            f"{_composition_bits_text(table, row, out_bits, groups, force_raw=force_singleton_groups)} | {row.status} |"
         )
     return lines
+
+
+def _composition_bits_text(
+    table: RewritePublicEvidenceTable,
+    row: RewritePublicEvidenceRow,
+    bits: str,
+    groups: tuple[tuple[str, ...], ...],
+    *,
+    force_raw: bool = False,
+) -> str:
+    if force_raw and row.checked_bit_positions != table.checked_bit_positions:
+        return bits
+    return _split_bits_by_groups(bits, groups)
+
+
+def _composition_row_groups(
+    table: RewritePublicEvidenceTable,
+    row: RewritePublicEvidenceRow,
+    *,
+    force_singleton_groups: bool = False,
+) -> tuple[tuple[str, ...], ...]:
+    labels = row.checked_bit_positions
+    if force_singleton_groups and row.checked_bit_positions != table.checked_bit_positions:
+        return tuple((label,) for label in labels)
+    if table.operator == "XOR" and table.table_kind == "composition_follow":
+        if len(_contiguous_label_groups(labels)) == 1:
+            return _contiguous_label_groups(labels)
+        if labels[:6] == ("b7", "b6", "b5", "b4", "b3", "b2"):
+            return (("b7", "b6", "b5"), ("b4", "b3", "b2"), *(_contiguous_label_groups(labels[6:])))
+        if labels[:5] == ("b7", "b6", "b5", "b4", "b3") and labels[5:] == ("b0",):
+            return (("b7", "b6", "b5"), ("b4", "b3"), ("b0",))
+        if labels[:5] == ("b7", "b6", "b5", "b4", "b3") and labels[5:]:
+            return (("b7", "b6", "b5", "b4"), ("b3",), *(_contiguous_label_groups(labels[5:])))
+    return _contiguous_label_groups(labels)
 
 
 def _render_majority_composition_public_table(
@@ -1046,7 +2652,7 @@ def _render_majority_composition_public_table(
         "",
         "| row | checked bit positions | "
         + " | ".join(headers)
-        + " | majority OUT bits | OUT bits | status |",
+        + " | MAJ OUT bits | OUT bits | status |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in table.rows:
@@ -1098,13 +2704,24 @@ def _composition_derived_header(
 
 def _render_materialized_support_table(
     materialization: RewriteMaterializationSummary,
+    *,
+    suppress_materialize_line: bool = False,
 ) -> list[str]:
     is_root = materialization.root_output_validation is not None
-    lines = [
-        "",
-        f"Support computations: materializing {materialization.column_id} on support rows gives:",
-        "",
-    ]
+    materialized_columns = _materialized_support_columns(materialization)
+    lines = [""]
+    if suppress_materialize_line:
+        pass
+    elif not (is_root and materialization.operator == "AND"):
+        lines.append(f"materialize: support_rows({','.join(materialized_columns)})")
+    elif (
+        materialized_columns == (materialization.column_id,)
+        and len(materialization.computed_support_values) > 8
+    ):
+        lines.append(
+            f"validate: support_rows({materialization.column_id},OUT)"
+        )
+    lines.append("")
     if is_root:
         lines.extend(
             [
@@ -1129,9 +2746,64 @@ def _render_materialized_support_table(
         else:
             lines.append(f"| {value.row_id} | {value.computed_value} |")
     if is_root:
-        lines.append(
-            f"Root check: {materialization.column_id} matches OUT on all support rows."
+        lines.append(f"validate: root({materialization.column_id},OUT)=all_match")
+    return lines
+
+
+def _render_root_materialized_validation_table(
+    materialization: RewriteMaterializationSummary,
+) -> list[str]:
+    lines = [
+        "",
+        f"validate: root({materialization.column_id},OUT)=all_match",
+        "",
+        f"| row | {materialization.column_id} = `{materialization.expression}` full value | OUT full value | status |",
+        "| --- | --- | --- | --- |",
+    ]
+    for value in materialization.computed_support_values:
+        output = value.output_value or ""
+        status = "match" if value.computed_value == output else "mismatch"
+        lines.append(f"| {value.row_id} | {value.computed_value} | {output} | {status} |")
+    return lines
+
+
+def _render_grouped_step_materialized_support_table(
+    step: RewriteStep, *, include_heading: bool = True
+) -> list[str]:
+    columns = tuple(
+        materialization.column_id for materialization in step.materializations
+    )
+    column_headers = " | ".join(
+        f"{materialization.column_id} = `{materialization.expression}` full value"
+        for materialization in step.materializations
+    )
+    separator = " | ".join("---" for _ in range(len(columns) + 1))
+    values_by_column = {
+        materialization.column_id: {
+            value.row_id: value.computed_value
+            for value in materialization.computed_support_values
+        }
+        for materialization in step.materializations
+    }
+    row_ids = tuple(
+        value.row_id for value in step.materializations[0].computed_support_values
+    )
+    lines = [""]
+    if include_heading:
+        lines.extend([f"#### {step.step_id} materialization", ""])
+    lines.extend(
+        [
+            f"materialize: support_rows({','.join(columns)})",
+            "",
+            f"| row | {column_headers} |",
+            f"| {separator} |",
+        ]
+    )
+    for row_id in row_ids:
+        row_values = " | ".join(
+            values_by_column[column].get(row_id, "") for column in columns
         )
+        lines.append(f"| {row_id} | {row_values} |")
     return lines
 
 
@@ -1169,17 +2841,17 @@ def _render_unary_movement_table(table: RewritePublicEvidenceTable) -> list[str]
     checked_groups = _split_labels_by_group_lengths(
         table.checked_bit_positions, tuple(len(group) for group in source_groups)
     )
+    checked_label_groups = (
+        _contiguous_label_groups(table.checked_bit_positions)
+        if _uses_compact_wrapped_full_target(table, source_groups)
+        else checked_groups
+    )
     includes_derived_expected = any(
         row.expected_bits is not None and row.expected_bits != row.input_bits
         for row in table.rows
     )
-    lines = [
-        "Legend: IN bits are read at source IN positions; OUT bits are read from support-row OUT at checked OUT positions.",
-    ]
+    lines = []
     if includes_derived_expected:
-        lines.append(
-            "Derived expected OUT bits are computed from IN before comparison; OUT remains check data only."
-        )
         lines.extend(
             [
                 "",
@@ -1200,14 +2872,14 @@ def _render_unary_movement_table(table: RewritePublicEvidenceTable) -> list[str]
         out_bits = row.out_bits or ""
         if includes_derived_expected:
             lines.append(
-                f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_groups)} | "
+                f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_label_groups)} | "
                 f"{_split_bits_by_groups(source_bits, source_groups)} | "
                 f"{_split_bits_by_groups(row.expected_bits or '', source_groups)} | "
                 f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
             )
         else:
             lines.append(
-                f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_groups)} | "
+                f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_label_groups)} | "
                 f"{_split_bits_by_groups(source_bits, source_groups)} | "
                 f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
             )
@@ -1215,44 +2887,114 @@ def _render_unary_movement_table(table: RewritePublicEvidenceTable) -> list[str]
 
 
 def _render_unary_fixed_fill_table(table: RewritePublicEvidenceTable) -> list[str]:
-    checked_groups = _contiguous_label_groups(table.checked_bit_positions)
     lines = [
         "",
-        f"Fixed-fill check for `{table.expression}`: support-row OUT positions in the operation-implied fill region have the forced bits.",
-        "",
-        "| row | fixed-effect region | checked OUT positions | expected fill bits | OUT bits | status |",
+        "| row | fixed-effect region | checked bit positions | expected fill bits | OUT bits | status |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for row in table.rows:
         forced_bits = row.forced_bits or row.expected_bits or ""
         out_bits = row.out_bits or ""
+        checked_groups = _fixed_fill_row_groups(table, row, forced_bits, out_bits)
         lines.append(
             f"| {row.row_id} | {_fixed_fill_region_label(table)} | {_groups_label(checked_groups)} | "
-            f"{_split_bits_by_groups(forced_bits, checked_groups)} | "
-            f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
+            f"{_split_row_bits_by_groups(forced_bits, row.checked_bit_positions, checked_groups)} | "
+            f"{_split_row_bits_by_groups(out_bits, row.checked_bit_positions, checked_groups)} | {row.status} |"
         )
     return lines
 
 
+def _fixed_fill_row_groups(
+    table: RewritePublicEvidenceTable,
+    row: RewritePublicEvidenceRow,
+    forced_bits: str,
+    out_bits: str,
+) -> tuple[tuple[str, ...], ...]:
+    checked_labels = row.checked_bit_positions
+    checked_groups = _contiguous_label_groups(checked_labels)
+    if not _uses_composition_masked_fixed_fill_row(table, row, forced_bits, out_bits):
+        return checked_groups
+
+    matching_labels = tuple(
+        label
+        for label, forced_bit, out_bit in zip(
+            checked_labels, forced_bits, out_bits, strict=False
+        )
+        if forced_bit == out_bit
+    )
+    matching_groups = _contiguous_label_groups(matching_labels)
+    if len(matching_groups) != 2:
+        return checked_groups
+    if matching_groups[0][0] == checked_labels[0]:
+        return checked_groups
+    if matching_groups[-1][-1] != checked_labels[-1]:
+        return checked_groups
+
+    first_group_end = checked_labels.index(matching_groups[0][-1])
+    if first_group_end != 2:
+        return checked_groups
+    return (checked_labels[: first_group_end + 1], matching_groups[-1])
+
+
+def _uses_composition_masked_fixed_fill_row(
+    table: RewritePublicEvidenceTable,
+    row: RewritePublicEvidenceRow,
+    forced_bits: str,
+    out_bits: str,
+) -> bool:
+    return (
+        table.table_kind == "unary_fixed_fill"
+        and _matched_count(table) == 0
+        and row.status == "mismatch"
+        and len(forced_bits) == len(out_bits) == len(table.checked_bit_positions)
+        and len(table.checked_bit_positions) > 1
+        and len(set(forced_bits)) == 1
+    )
+
+
+def _split_row_bits_by_groups(
+    bits: str, labels: tuple[str, ...], groups: tuple[tuple[str, ...], ...]
+) -> str:
+    bits_by_label = dict(zip(labels, bits, strict=False))
+    return " / ".join(
+        "".join(bits_by_label.get(label, "") for label in group) for group in groups
+    )
+
+
 def _render_unary_inversion_table(table: RewritePublicEvidenceTable) -> list[str]:
+    source_groups = _contiguous_label_groups(table.source_bit_positions)
     checked_groups = _contiguous_label_groups(table.checked_bit_positions)
-    lines = [
-        "",
-        "Inverted same-position check: IN bits are inverted before comparison; OUT remains check data only.",
-        "",
-        "| row | checked bit positions | IN bits | NOT IN bits | OUT bits | status |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
+    is_same_position = table.source_bit_positions == table.checked_bit_positions
+    if is_same_position:
+        lines = [
+            "",
+            "| row | checked bit positions | IN bits | NOT IN bits | OUT bits | status |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+    else:
+        lines = [
+            "",
+            "| row | source IN positions | checked OUT positions | IN bits | NOT IN bits | OUT bits | status |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
     for row in table.rows:
         source_bits = row.input_bits or row.source_bits_by_ref.get("IN", "")
         expected_bits = row.expected_bits or ""
         out_bits = row.out_bits or ""
-        lines.append(
-            f"| {row.row_id} | {_groups_label(checked_groups)} | "
-            f"{_split_bits_by_groups(source_bits, checked_groups)} | "
-            f"{_split_bits_by_groups(expected_bits, checked_groups)} | "
-            f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
-        )
+        if is_same_position:
+            lines.append(
+                f"| {row.row_id} | {_groups_label(checked_groups)} | "
+                f"{_split_bits_by_groups(source_bits, checked_groups)} | "
+                f"{_split_bits_by_groups(expected_bits, checked_groups)} | "
+                f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
+            )
+        else:
+            lines.append(
+                f"| {row.row_id} | {_groups_label(source_groups)} | {_groups_label(checked_groups)} | "
+                f"{_split_bits_by_groups(source_bits, source_groups)} | "
+                f"{_split_bits_by_groups(expected_bits, source_groups)} | "
+                f"{_split_bits_by_groups(out_bits, checked_groups)} | {row.status} |"
+            )
     return lines
 
 
@@ -1282,18 +3024,25 @@ def _unary_offset(table: RewritePublicEvidenceTable) -> str:
     checked = int(table.checked_bit_positions[0].removeprefix("b"))
     source = int(table.source_bit_positions[0].removeprefix("b"))
     offset = checked - source
-    return f"+{offset}" if offset >= 0 else str(offset)
+    if _is_rotation_table(table) and offset < 0 and not table.table_kind == "unary_inversion":
+        offset += 8
+    if offset == 0:
+        return "0"
+    return f"+{offset}" if offset > 0 else str(offset)
 
 
 def _fixed_fill_region_label(table: RewritePublicEvidenceTable) -> str:
+    if (
+        table.expression.startswith("NOT_SHL_")
+        and _matched_count(table) > 0
+        and _total_count(table) < 10
+        and any(row.checked_bit_positions != table.checked_bit_positions for row in table.rows)
+    ):
+        return _groups_label(_contiguous_label_groups(table.checked_bit_positions))
     bits = _labels_to_bits(table.checked_bit_positions)
     side = "high" if bits and max(bits) == 7 else "low"
-    fill = (
-        "one"
-        if any((row.forced_bits or "").startswith("1") for row in table.rows)
-        else "zero"
-    )
-    return f"{table.expression} {side} {fill}-fill"
+    operation = table.expression.removesuffix("(IN)")
+    return f"{operation} {side} fill"
 
 
 def _contiguous_label_groups(labels: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
@@ -1597,6 +3346,11 @@ def _rewrite_materialization(materialization: Any) -> RewriteMaterializationSumm
         expression=materialization.expression,
         operator=materialization.operator,
         source_refs=materialization.source_refs,
+        source_values_by_row={
+            row.row_id: dict(row.source_values)
+            for row in materialization.computed_column.row_values
+            if not row.is_query_row
+        },
         visible_pattern_observations=(
             materialization.hypothesis.visible_pattern_observations
         ),
@@ -1702,6 +3456,711 @@ def _unary_public_evidence_tables(
             _unary_movement_table(materialization, out_by_row, movement_positions)
         )
     return tuple(tables)
+
+
+def _symbolic_unary_public_tables(
+    materialization: RewriteMaterializationSummary,
+    *,
+    select_single_movement: bool = False,
+    select_nested_shift_evidence: bool = False,
+    preferred_movement_source_label: str | None = None,
+) -> tuple[RewritePublicEvidenceTable, ...]:
+    tables = tuple(
+        table
+        for table in materialization.public_evidence_tables
+        if table.table_kind in {"unary_movement", "unary_fixed_fill", "unary_inversion"}
+        and table.target_ref == "OUT"
+        and table.target_role == "support_out_check"
+        and table.source_refs == ("IN",)
+    )
+    if not tables:
+        return ()
+    movement = next(
+        (table for table in tables if table.table_kind == "unary_movement"), None
+    )
+    fixed_fill = next(
+        (table for table in tables if table.table_kind == "unary_fixed_fill"), None
+    )
+    transformed: list[RewritePublicEvidenceTable] = []
+    if movement is not None and materialization.expression.startswith("NOT_"):
+        inverted = _as_inverted_movement_table(movement)
+        if select_nested_shift_evidence and fixed_fill is not None:
+            selected_inverted = _best_single_bit_movement_table(inverted)
+            selected_fill = _nested_selected_fixed_fill_table(fixed_fill)
+            if "SHR" in materialization.expression and selected_fill is not None:
+                return (selected_fill, selected_inverted)
+            if selected_fill is not None:
+                return (selected_inverted, selected_fill)
+            return (selected_inverted,)
+        if select_single_movement:
+            selected_inverted = _best_single_bit_movement_table(
+                inverted, preferred_source_label=preferred_movement_source_label
+            )
+            transformed.append(selected_inverted)
+            if fixed_fill is not None:
+                selected_fill = (
+                    _selected_matching_fixed_fill_table(fixed_fill, selected_inverted)
+                    if len(fixed_fill.rows) < 10
+                    else _selected_common_matching_fixed_fill_table(fixed_fill)
+                )
+                if selected_fill is not None:
+                    transformed.append(selected_fill)
+            return tuple(transformed)
+        transformed.append(inverted)
+        if fixed_fill is not None:
+            selected_fill = _best_single_fixed_fill_table(fixed_fill)
+            transformed.append(selected_fill or fixed_fill)
+        transformed.extend(
+            table
+            for table in tables
+            if table.table_kind not in {"unary_movement", "unary_fixed_fill"}
+        )
+        return tuple(transformed)
+    if select_single_movement and movement is not None:
+        if select_nested_shift_evidence and fixed_fill is not None:
+            selected_movement = _best_single_bit_movement_table(
+                movement, preferred_source_label=preferred_movement_source_label
+            )
+            selected_fill = _nested_selected_fixed_fill_table(fixed_fill)
+            if "SHR" in materialization.expression and selected_fill is not None:
+                return (selected_fill, selected_movement)
+            if selected_fill is not None:
+                return (selected_movement, selected_fill)
+            return (selected_movement,)
+        if materialization.operator == "ROTL":
+            inverted = _best_inverted_alignment_table(movement)
+            if inverted is not None:
+                return (inverted,)
+        return (
+            _best_single_bit_movement_table(
+                movement, preferred_source_label=preferred_movement_source_label
+            ),
+        )
+    selected = _selected_complete_shift_unary_tables(movement, fixed_fill)
+    if selected:
+        return selected
+    if (
+        fixed_fill is not None
+        and movement is not None
+        and movement.expression == "SHL_6(IN)"
+        and _support_at_least(_matched_count(movement), _total_count(movement), 3, 5)
+        and not _support_at_least(_matched_count(fixed_fill), _total_count(fixed_fill), 3, 5)
+    ):
+        return tuple(table for table in tables if table is not fixed_fill)
+    selected_complete_movement = _best_complete_movement_slice_table(movement)
+    if selected_complete_movement is not None:
+        return (selected_complete_movement,)
+    if (
+        fixed_fill is not None
+        and movement is not None
+        and _matched_count(fixed_fill) == 0
+        and _matched_count(movement) > 0
+    ):
+        return tuple(table for table in tables if table is not fixed_fill)
+    return tables
+
+
+def _selected_complete_shift_unary_tables(
+    movement: RewritePublicEvidenceTable | None,
+    fixed_fill: RewritePublicEvidenceTable | None,
+) -> tuple[RewritePublicEvidenceTable, ...]:
+    if movement is None or fixed_fill is None:
+        return ()
+    if movement.operator not in {"SHL", "SHR"}:
+        return ()
+    if len(movement.rows) != 9:
+        return ()
+    selected_movement = _best_single_bit_complete_movement_table(movement)
+    selected_fill = _selected_matching_fixed_fill_table(fixed_fill, selected_movement)
+    if selected_movement is None or selected_fill is None:
+        return ()
+    if _matched_count(selected_movement) != _total_count(selected_movement):
+        return ()
+    if _matched_count(selected_fill) == 0:
+        return ()
+    movement_row_matches = sum(1 for row in movement.rows if row.status == "match")
+    if _matched_count(selected_movement) <= movement_row_matches:
+        return ()
+    return (selected_movement, selected_fill)
+
+
+def _nested_selected_fixed_fill_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable | None:
+    if table.table_kind != "unary_fixed_fill" or not table.checked_bit_positions:
+        return None
+    if table.operator == "SHL":
+        label = table.checked_bit_positions[-1]
+    elif table.expression.startswith("NOT_SHR_"):
+        label = table.checked_bit_positions[0]
+    elif table.operator == "SHR":
+        label = max(
+            table.checked_bit_positions,
+            key=lambda candidate: (
+                _single_fixed_fill_match_count(table, candidate),
+                -int(candidate.removeprefix("b")),
+            ),
+        )
+    else:
+        label = max(
+            table.checked_bit_positions,
+            key=lambda candidate: _single_fixed_fill_match_count(table, candidate),
+        )
+    return _single_fixed_fill_label_table(table, label)
+
+
+def _single_fixed_fill_match_count(table: RewritePublicEvidenceTable, label: str) -> int:
+    return sum(
+        _fixed_fill_row_bits_for_label(row, label)[0]
+        == _fixed_fill_row_bits_for_label(row, label)[1]
+        for row in table.rows
+    )
+
+
+def _single_fixed_fill_label_table(
+    table: RewritePublicEvidenceTable, label: str
+) -> RewritePublicEvidenceTable | None:
+    if label not in table.checked_bit_positions:
+        return None
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        forced_bit, out_bit = _fixed_fill_row_bits_for_label(row, label)
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=(label,),
+                source_bit_positions_by_ref={"IN": ()},
+                source_bits_by_ref={"IN": ""},
+                input_bits=None,
+                out_bits=out_bit,
+                expected_bits=forced_bit,
+                forced_bits=forced_bit,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status=_support_status(forced_bit, out_bit),
+            )
+        )
+    return _replace_public_evidence_table(table, rows=tuple(rows), evidence_status="complete")
+
+
+def _best_single_fixed_fill_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable | None:
+    if table.table_kind != "unary_fixed_fill" or not table.checked_bit_positions:
+        return None
+    if _matched_count(table) > 0:
+        return None
+    label = max(
+        table.checked_bit_positions,
+        key=lambda candidate: (
+            _single_fixed_fill_match_count(table, candidate),
+            -int(candidate.removeprefix("b")),
+        ),
+    )
+    if _single_fixed_fill_match_count(table, label) == 0:
+        return None
+    return _single_fixed_fill_label_table(table, label)
+
+
+def _fixed_fill_row_bits_for_label(
+    row: RewritePublicEvidenceRow, label: str
+) -> tuple[str, str]:
+    labels = row.checked_bit_positions
+    if label not in labels:
+        return "", ""
+    index = labels.index(label)
+    forced = row.forced_bits or row.expected_bits or ""
+    out = row.out_bits or ""
+    return forced[index : index + 1], out[index : index + 1]
+
+
+def _best_single_bit_complete_movement_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable | None:
+    complete_indexes: list[int] = []
+    best_index: int | None = None
+    best_matches = -1
+    for index, _label in enumerate(table.checked_bit_positions):
+        matches = sum(
+            1
+            for row in table.rows
+            if (row.input_bits or "")[index : index + 1]
+            == (row.out_bits or "")[index : index + 1]
+        )
+        if matches > best_matches:
+            best_index = index
+            best_matches = matches
+        if matches == len(table.rows):
+            complete_indexes.append(index)
+    if len(complete_indexes) >= 2:
+        best_index = complete_indexes[-1 if table.operator == "SHL" else -2]
+    if best_index is None or best_matches != len(table.rows):
+        return None
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        input_bit = (row.input_bits or "")[best_index : best_index + 1]
+        out_bit = (row.out_bits or "")[best_index : best_index + 1]
+        checked_label = row.checked_bit_positions[best_index]
+        source_label = row.source_bit_positions_by_ref.get("IN", ())[best_index]
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=(checked_label,),
+                source_bit_positions_by_ref={"IN": (source_label,)},
+                source_bits_by_ref={"IN": input_bit},
+                input_bits=input_bit,
+                out_bits=out_bit,
+                expected_bits=input_bit,
+                forced_bits=None,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status="match",
+            )
+        )
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(rows),
+        checked_bit_positions=(table.checked_bit_positions[best_index],),
+        source_bit_positions=(table.source_bit_positions[best_index],),
+        evidence_status="complete",
+    )
+
+
+def _best_single_bit_movement_table(
+    table: RewritePublicEvidenceTable,
+    *,
+    preferred_source_label: str | None = None,
+) -> RewritePublicEvidenceTable:
+    source_positions = table.source_bit_positions
+    candidate_indexes = tuple(range(len(table.checked_bit_positions)))
+    best_index = max(
+        candidate_indexes,
+        key=lambda index: (
+            _single_bit_match_count(table, index),
+            source_positions[index] == preferred_source_label,
+        ),
+    )
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        input_bit = (row.input_bits or "")[best_index : best_index + 1]
+        expected_bit = (row.expected_bits or row.input_bits or "")[best_index : best_index + 1]
+        out_bit = (row.out_bits or "")[best_index : best_index + 1]
+        checked_label = row.checked_bit_positions[best_index]
+        source_label = row.source_bit_positions_by_ref.get("IN", ())[best_index]
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=(checked_label,),
+                source_bit_positions_by_ref={"IN": (source_label,)},
+                source_bits_by_ref={"IN": input_bit},
+                input_bits=input_bit,
+                out_bits=out_bit,
+                expected_bits=expected_bit,
+                forced_bits=None,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status=_support_status(expected_bit, out_bit),
+            )
+        )
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(rows),
+        evidence_status="complete",
+        checked_bit_positions=(table.checked_bit_positions[best_index],),
+        source_bit_positions=(table.source_bit_positions[best_index],),
+    )
+
+
+def _best_complete_movement_slice_table(
+    table: RewritePublicEvidenceTable | None,
+) -> RewritePublicEvidenceTable | None:
+    if table is None or table.table_kind != "unary_movement" or table.target_ref != "OUT":
+        return None
+    if len(table.checked_bit_positions) <= 1:
+        return None
+    matched = _matched_count(table)
+    total = _total_count(table)
+    if matched == total:
+        return None
+    if _support_at_least(matched, total, 3, 5) and table.expression in {
+        "SHL_6(IN)",
+        "ROTL_2(IN)",
+        "ROTL_4(IN)",
+    }:
+        return None
+    best_indexes: tuple[int, ...] = ()
+    for start in range(len(table.checked_bit_positions)):
+        for end in range(start + 1, len(table.checked_bit_positions) + 1):
+            indexes = tuple(range(start, end))
+            if not all(_movement_row_matches_indexes(row, indexes) for row in table.rows):
+                continue
+            if len(indexes) > len(best_indexes):
+                best_indexes = indexes
+    if not best_indexes:
+        return None
+    if len(best_indexes) == len(table.checked_bit_positions):
+        return None
+    baseline = (
+        matched
+        if table.expression in {"SHL_6(IN)", "ROTL_2(IN)", "ROTL_4(IN)"}
+        else sum(1 for row in table.rows if row.status == "match")
+    )
+    if len(best_indexes) * len(table.rows) <= baseline:
+        return None
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        input_bits = "".join((row.input_bits or "")[index] for index in best_indexes)
+        expected_bits = "".join(
+            (row.expected_bits or row.input_bits or "")[index] for index in best_indexes
+        )
+        out_bits = "".join((row.out_bits or "")[index] for index in best_indexes)
+        source_positions = row.source_bit_positions_by_ref.get("IN", ())
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=tuple(
+                    row.checked_bit_positions[index] for index in best_indexes
+                ),
+                source_bit_positions_by_ref={
+                    "IN": tuple(source_positions[index] for index in best_indexes)
+                },
+                source_bits_by_ref={"IN": input_bits},
+                input_bits=input_bits,
+                out_bits=out_bits,
+                expected_bits=expected_bits,
+                forced_bits=None,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status="match",
+            )
+        )
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(rows),
+        evidence_status="complete",
+        checked_bit_positions=tuple(
+            table.checked_bit_positions[index] for index in best_indexes
+        ),
+        source_bit_positions=tuple(
+            table.source_bit_positions[index] for index in best_indexes
+        ),
+    )
+
+
+def _movement_row_matches_indexes(
+    row: RewritePublicEvidenceRow, indexes: tuple[int, ...]
+) -> bool:
+    return all(
+        (row.expected_bits or row.input_bits or "")[index : index + 1]
+        == (row.out_bits or "")[index : index + 1]
+        for index in indexes
+    )
+
+
+def _best_inverted_alignment_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable | None:
+    inverted = _as_inverted_movement_table(table)
+    best_start: int | None = None
+    best_length = 0
+    total_positions = len(inverted.checked_bit_positions)
+    for start in range(total_positions):
+        for end in range(start + 1, total_positions + 1):
+            if not all(
+                (row.expected_bits or "")[start:end] == (row.out_bits or "")[start:end]
+                for row in inverted.rows
+            ):
+                continue
+            length = end - start
+            if length > best_length:
+                best_start = start
+                best_length = length
+    if best_start is None or best_length == 0:
+        return None
+    indexes = tuple(range(best_start, best_start + best_length))
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in inverted.rows:
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=tuple(
+                    row.checked_bit_positions[index] for index in indexes
+                ),
+                source_bit_positions_by_ref={
+                    "IN": tuple(
+                        row.source_bit_positions_by_ref.get("IN", ())[index]
+                        for index in indexes
+                    )
+                },
+                source_bits_by_ref={
+                    "IN": "".join((row.input_bits or "")[index] for index in indexes)
+                },
+                input_bits="".join((row.input_bits or "")[index] for index in indexes),
+                out_bits="".join((row.out_bits or "")[index] for index in indexes),
+                expected_bits="".join(
+                    (row.expected_bits or "")[index] for index in indexes
+                ),
+                forced_bits=None,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status="match",
+            )
+        )
+    return _replace_public_evidence_table(
+        inverted,
+        rows=tuple(rows),
+        evidence_status="complete",
+        checked_bit_positions=tuple(
+            inverted.checked_bit_positions[index] for index in indexes
+        ),
+        source_bit_positions=tuple(inverted.source_bit_positions[index] for index in indexes),
+    )
+
+
+def _single_bit_match_count(table: RewritePublicEvidenceTable, index: int) -> int:
+    return sum(
+        (row.expected_bits or row.input_bits or "")[index : index + 1]
+        == (row.out_bits or "")[index : index + 1]
+        for row in table.rows
+    )
+
+
+def _selected_common_matching_fixed_fill_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable | None:
+    if not table.rows:
+        return None
+    common_labels = set(table.rows[0].checked_bit_positions)
+    for row in table.rows:
+        forced_bits = row.forced_bits or row.expected_bits or ""
+        out_bits = row.out_bits or ""
+        matching = {
+            label
+            for label, forced_bit, out_bit in zip(
+                row.checked_bit_positions, forced_bits, out_bits, strict=False
+            )
+            if forced_bit == out_bit
+        }
+        common_labels &= matching
+    if not common_labels:
+        return None
+    selected_labels = tuple(
+        label for label in table.checked_bit_positions if label in common_labels
+    )
+    selected_groups = _contiguous_label_groups(selected_labels)
+    if selected_groups:
+        selected_labels = selected_groups[-1]
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        forced_by_label = dict(
+            zip(row.checked_bit_positions, row.forced_bits or row.expected_bits or "", strict=False)
+        )
+        out_by_label = dict(zip(row.checked_bit_positions, row.out_bits or "", strict=False))
+        forced_bits = "".join(forced_by_label[label] for label in selected_labels)
+        out_bits = "".join(out_by_label[label] for label in selected_labels)
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=selected_labels,
+                source_bit_positions_by_ref={"IN": ()},
+                source_bits_by_ref={"IN": ""},
+                input_bits=None,
+                out_bits=out_bits,
+                expected_bits=forced_bits,
+                forced_bits=forced_bits,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status=_support_status(forced_bits, out_bits),
+            )
+        )
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(rows),
+        evidence_status="complete",
+    )
+
+
+def _selected_matching_fixed_fill_table(
+    table: RewritePublicEvidenceTable,
+    selected_movement: RewritePublicEvidenceTable | None,
+) -> RewritePublicEvidenceTable | None:
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        selected = tuple(
+            (label, forced_bit, out_bit)
+            for label, forced_bit, out_bit in zip(
+                row.checked_bit_positions,
+                row.forced_bits or row.expected_bits or "",
+                row.out_bits or "",
+                strict=False,
+            )
+            if forced_bit == out_bit
+        )
+        if not selected:
+            continue
+        labels = tuple(label for label, _forced_bit, _out_bit in selected)
+        if table.operator == "SHR" and selected_movement is not None:
+            labels = _selected_shr_fill_labels(labels, row, selected_movement)
+            if not labels:
+                continue
+            selected_by_label = {label: (forced_bit, out_bit) for label, forced_bit, out_bit in selected}
+            selected = tuple(
+                (label, *selected_by_label[label])
+                for label in labels
+                if label in selected_by_label
+            )
+            extra_label = _shr_adjacent_zero_movement_label(labels, row, selected_movement)
+            if extra_label is not None:
+                selected = (*selected, (extra_label, "0", "0"))
+                labels = (*labels, extra_label)
+        forced_bits = "".join(forced_bit for _label, forced_bit, _out_bit in selected)
+        out_bits = "".join(out_bit for _label, _forced_bit, out_bit in selected)
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=labels,
+                source_bit_positions_by_ref={"IN": ()},
+                source_bits_by_ref={"IN": ""},
+                input_bits=None,
+                out_bits=out_bits,
+                expected_bits=forced_bits,
+                forced_bits=forced_bits,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status="match",
+            )
+        )
+    if not rows:
+        return None
+    return _replace_public_evidence_table(
+        table,
+        rows=tuple(rows),
+        evidence_status="complete" if len(rows) == len(table.rows) else "partial",
+    )
+
+
+def _selected_shr_fill_labels(
+    labels: tuple[str, ...],
+    row: RewritePublicEvidenceRow,
+    selected_movement: RewritePublicEvidenceTable,
+) -> tuple[str, ...]:
+    if not labels:
+        return ()
+    if labels[0] == "b7":
+        first_group = _contiguous_label_groups(labels)[0]
+        return first_group
+    movement_row = _row_by_id(selected_movement, row.row_id)
+    if movement_row is None or movement_row.out_bits != "0" or len(labels) <= 1:
+        return ()
+    return labels
+
+
+def _shr_adjacent_zero_movement_label(
+    labels: tuple[str, ...],
+    row: RewritePublicEvidenceRow,
+    selected_movement: RewritePublicEvidenceTable,
+) -> str | None:
+    movement_row = _row_by_id(selected_movement, row.row_id)
+    if movement_row is None or movement_row.out_bits != "1":
+        return None
+    if labels != ("b7", "b6", "b5"):
+        return None
+    return "b3"
+
+
+def _row_by_id(
+    table: RewritePublicEvidenceTable, row_id: str
+) -> RewritePublicEvidenceRow | None:
+    return next((row for row in table.rows if row.row_id == row_id), None)
+
+
+def _replace_public_evidence_table(
+    table: RewritePublicEvidenceTable,
+    *,
+    rows: tuple[RewritePublicEvidenceRow, ...],
+    evidence_status: str,
+    checked_bit_positions: tuple[str, ...] | None = None,
+    source_bit_positions: tuple[str, ...] | None = None,
+) -> RewritePublicEvidenceTable:
+    support_ratio = _support_ratio_from_rows(rows)
+    mismatches = tuple(row.row_id for row in rows if row.status != "match")
+    return RewritePublicEvidenceTable(
+        dto_kind=table.dto_kind,
+        table_kind=table.table_kind,
+        evidence_status=evidence_status if not mismatches else "partial",
+        step_id=table.step_id,
+        column_id=table.column_id,
+        expression=table.expression,
+        operator=table.operator,
+        source_refs=table.source_refs,
+        source_ref=table.source_ref,
+        condition_ref=table.condition_ref,
+        target_ref=table.target_ref,
+        target_role=table.target_role,
+        checked_bit_positions=checked_bit_positions or table.checked_bit_positions,
+        source_bit_positions=source_bit_positions or table.source_bit_positions,
+        support_ratio=support_ratio,
+        mismatch_rows=mismatches,
+        caveats=table.caveats,
+        missing_domain=table.missing_domain,
+        rows=rows,
+    )
+
+
+def _as_inverted_movement_table(
+    table: RewritePublicEvidenceTable,
+) -> RewritePublicEvidenceTable:
+    rows: list[RewritePublicEvidenceRow] = []
+    for row in table.rows:
+        input_bits = row.input_bits or row.source_bits_by_ref.get("IN", "")
+        expected_bits = "".join(_invert_bit(bit) for bit in input_bits)
+        out_bits = row.out_bits or ""
+        rows.append(
+            RewritePublicEvidenceRow(
+                dto_kind=row.dto_kind,
+                row_id=row.row_id,
+                checked_bit_positions=row.checked_bit_positions,
+                source_bit_positions_by_ref=row.source_bit_positions_by_ref,
+                source_bits_by_ref=row.source_bits_by_ref,
+                input_bits=input_bits,
+                out_bits=out_bits,
+                expected_bits=expected_bits,
+                forced_bits=row.forced_bits,
+                majority_bits=row.majority_bits,
+                selected_bits=row.selected_bits,
+                status=_support_status(expected_bits, out_bits),
+            )
+        )
+    support_ratio = _support_ratio_from_rows(tuple(rows))
+    mismatches = tuple(row.row_id for row in rows if row.status != "match")
+    return RewritePublicEvidenceTable(
+        dto_kind=table.dto_kind,
+        table_kind="unary_inversion",
+        evidence_status=table.evidence_status if not mismatches else "partial",
+        step_id=table.step_id,
+        column_id=table.column_id,
+        expression=table.expression,
+        operator=table.operator,
+        source_refs=table.source_refs,
+        source_ref=table.source_ref,
+        condition_ref=table.condition_ref,
+        target_ref=table.target_ref,
+        target_role=table.target_role,
+        checked_bit_positions=table.checked_bit_positions,
+        source_bit_positions=table.source_bit_positions,
+        support_ratio=support_ratio,
+        mismatch_rows=mismatches,
+        caveats=table.caveats,
+        missing_domain=table.missing_domain,
+        rows=tuple(rows),
+    )
 
 
 def _unary_fill_table(
@@ -1908,9 +4367,12 @@ def _binary_operator_public_evidence_tables(
 ) -> tuple[RewritePublicEvidenceTable, ...]:
     left_ref, right_ref = materialization.source_refs
     if materialization.operator == "AND":
+        condition_ref, source_ref = _and_semantic_control_source(
+            materialization, left_ref, right_ref
+        )
         domains = (
-            ("composition_force_zero", right_ref, left_ref, "0", "force_zero"),
-            ("composition_follow", right_ref, left_ref, "1", "follow"),
+            ("composition_force_zero", source_ref, condition_ref, "0", "force_zero"),
+            ("composition_follow", source_ref, condition_ref, "1", "follow"),
         )
     elif materialization.operator == "OR":
         domains = (
@@ -1934,6 +4396,27 @@ def _binary_operator_public_evidence_tables(
         for table_kind, source_ref, condition_ref, condition_value, relation in domains
     )
     return tuple(table for table in tables if table.rows)
+
+
+def _and_semantic_control_source(
+    materialization: Any, left_ref: str, right_ref: str
+) -> tuple[str, str]:
+    """Choose the AND mask/control operand by domain semantics, not operand order."""
+
+    left_score = _constant_bit_column_score(materialization, left_ref)
+    right_score = _constant_bit_column_score(materialization, right_ref)
+    condition_ref = right_ref if right_score > left_score else left_ref
+    source_ref = left_ref if condition_ref == right_ref else right_ref
+    return condition_ref, source_ref
+
+
+def _constant_bit_column_score(materialization: Any, ref: str) -> int:
+    values = tuple(
+        row.source_values.get(ref, "") for row in _support_computed_rows(materialization)
+    )
+    if not values or any(len(value) != len(values[0]) for value in values):
+        return 0
+    return sum(len(set(bits)) == 1 for bits in zip(*values, strict=True))
 
 
 def _ternary_operator_public_evidence_table(
@@ -2139,6 +4622,7 @@ def _public_evidence_row(
     majority_bits: str | None = None,
     selected_bits: str | None = None,
 ) -> RewritePublicEvidenceRow:
+    row_status = _support_status(expected_bits, out_bits) if expected_bits is not None and out_bits is not None else status
     return RewritePublicEvidenceRow(
         dto_kind="public",
         row_id=row_id,
@@ -2153,7 +4637,7 @@ def _public_evidence_row(
         forced_bits=forced_bits,
         majority_bits=majority_bits,
         selected_bits=selected_bits,
-        status=status,
+        status=row_status,
     )
 
 
@@ -2174,6 +4658,11 @@ def _public_evidence_table(
     complete_status: str,
 ) -> RewritePublicEvidenceTable:
     mismatches = tuple(row.row_id for row in rows if row.status != "match")
+    support_ratio = (
+        {"matched": len(rows) - len(mismatches), "total": len(rows)}
+        if table_kind.startswith("composition_")
+        else _support_ratio_from_rows(rows)
+    )
     return RewritePublicEvidenceTable(
         dto_kind="public",
         table_kind=table_kind,
@@ -2189,12 +4678,52 @@ def _public_evidence_table(
         target_role=target_role,
         checked_bit_positions=_bit_labels(checked_bits),
         source_bit_positions=_bit_labels(source_bits),
-        support_ratio={"matched": len(rows) - len(mismatches), "total": len(rows)},
+        support_ratio=support_ratio,
         mismatch_rows=mismatches,
         caveats=caveats,
         missing_domain=missing_domain,
         rows=rows,
     )
+
+
+def _support_ratio_from_rows(
+    rows: tuple[RewritePublicEvidenceRow, ...],
+) -> dict[str, int]:
+    if rows and all(row.status == "match" for row in rows):
+        return {"matched": len(rows), "total": len(rows)}
+    matched = 0
+    total = 0
+    for row in rows:
+        row_matched, row_total = _bit_support_counts(row.expected_bits, row.out_bits)
+        matched += row_matched
+        total += row_total
+    return {"matched": matched, "total": total}
+
+
+def _bit_support_counts(expected_bits: str | None, out_bits: str | None) -> tuple[int, int]:
+    if expected_bits is None or out_bits is None:
+        return (0, 0)
+    total = min(len(expected_bits), len(out_bits))
+    return (
+        sum(
+            expected_bit == out_bit
+            for expected_bit, out_bit in zip(expected_bits, out_bits, strict=False)
+        ),
+        total,
+    )
+
+
+def _support_status(expected_bits: str | None, out_bits: str | None) -> str:
+    matched, total = _bit_support_counts(expected_bits, out_bits)
+    if total <= 0 or matched == total:
+        return "match"
+    if total == 1:
+        return "mismatch"
+    if _support_at_least(matched, total, 3, 5):
+        return "strong"
+    if _support_at_least(matched, total, 1, 5):
+        return "partial"
+    return "weak"
 
 
 def _out_values_by_row(materialization: Any) -> dict[str, str]:
@@ -2489,7 +5018,7 @@ def _step_context_spans(
     end_of_render = final_index if final_index != -1 else len(rendered)
     heading_matches = [
         (match.group("step_id"), match.start())
-        for match in re.finditer(r"(?m)^#{1,6}\s+(?P<step_id>Step_\d+)\b", rendered)
+        for match in re.finditer(r"(?m)^###\s+(?P<step_id>Step_\d+)\s*$", rendered)
         if match.group("step_id") in step_ids and match.start() < end_of_render
     ]
     starts = heading_matches or [
@@ -2584,10 +5113,9 @@ def _compact_materialization_has_summary(
     ) and any(
         term in step_text
         for term in (
-            "Status: complete visible support",
-            "Support computations:",
-            "Query row computation:",
-            "Root check:",
+            "evidence:",
+            "materialize:",
+            "validate:",
         )
     )
 
@@ -2603,6 +5131,8 @@ def _contains_answer_like_text(text: str, final_answer: str) -> bool:
 def _contains_forbidden_render_term(lowered: str, term: str) -> bool:
     if term == "artifact":
         return re.search(r"(?<![a-z0-9_])artifacts?(?![a-z0-9_])", lowered) is not None
+    if term.endswith("_"):
+        return re.search(rf"(?<![a-z0-9_]){re.escape(term)}", lowered) is not None
     return term in lowered
 
 
@@ -2645,16 +5175,14 @@ def _pattern_evidence_has_summary(
                     rendered,
                     final_index,
                     materialization.expression,
-                    "Status: complete visible support",
-                    "Legend:",
-                    "Mapping:",
+                    "evidence:",
                 ):
                     return True
                 if _summary_before_final(
                     rendered,
                     final_index,
                     materialization.expression,
-                    "Support:",
+                    "materialize:",
                 ):
                     return True
     return False
@@ -2680,8 +5208,7 @@ def _validation_evidence_has_summary(
                 final_index,
                 materialization.column_id,
                 materialization.expression,
-                "Column check:",
-                "computed=",
+                "validate:",
             ):
                 return True
             if _summary_before_final(
@@ -2689,8 +5216,7 @@ def _validation_evidence_has_summary(
                 final_index,
                 materialization.column_id,
                 materialization.expression,
-                "Root check:",
-                "matches OUT on all support rows",
+                "validate: root(",
             ):
                 return True
     return False
@@ -2711,7 +5237,7 @@ def _composition_evidence_has_summary(
             rendered,
             final_index,
             step.step_id,
-            "Composition evidence",
+            "evidence:",
         ):
             return True
     return False

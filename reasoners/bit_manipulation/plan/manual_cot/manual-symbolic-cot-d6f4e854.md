@@ -60,7 +60,7 @@ target: OUT
 check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_2..bit_0,checked_positions=visible_table_positions,fill_value=0)
 infer: movement(offset=+3,wraparound=false,support=9/9); fixed_fill(fill_region=bit_2..bit_0,fill_value=0,support=8/8)
-caveat_flags: [visible_positions_only,composition_dependent]
+caveat_flags: [extent_visible_positions_only,depends_on_later_composition]
 decision: `SHL_3(IN)`
 materialize: Col_1 := `SHL_3(IN)`
 
@@ -98,7 +98,7 @@ target: OUT
 check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_7..bit_4,checked_positions=visible_table_positions,fill_value=0)
 infer: movement(offset=-4,wraparound=false,support=9/9); fixed_fill(fill_region=bit_7..bit_4,fill_value=0,support=5/5)
-caveat_flags: [visible_positions_only,composition_dependent]
+caveat_flags: [extent_visible_positions_only,depends_on_later_composition]
 decision: `SHR_4(IN)`
 materialize: Col_2 := `SHR_4(IN)`
 
@@ -159,7 +159,7 @@ target: OUT
 check: XOR_invert
 read_rule: shared_checked_positions(control,source,inverted_source,OUT)
 infer: domains(operation=XOR,follow_domain=true,invert_domain=true)
-caveat_flags: [root_validation_resolves_operand_caveats]
+caveat_flags: [root_validation_resolves_prior_caveats]
 decision: `XOR(Col_1,Col_2)`
 materialize: Col_3 := `XOR(Col_1,Col_2)`
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -109,6 +110,181 @@ def test_none_response_remains_reasoning_rule_unknown_compatible() -> None:
     assert reasoning.GENERATORS["bit_manipulation"](missing_problem) is None
 
 
+def test_phase_19_category_scoped_reasoning_refresh_writes_selected_and_preserves_unselected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problems_index = tmp_path / "problems.jsonl"
+    reasoning_dir = tmp_path / "reasoning"
+    investigations_dir = tmp_path / "investigations"
+    reasoning_dir.mkdir()
+    (reasoning_dir / "bit-ok.txt").write_text("stale legacy bit reasoning")
+    (reasoning_dir / "cipher-keep.txt").write_text("existing cipher reasoning")
+    _write_jsonl(
+        problems_index,
+        [
+            {
+                "id": "bit-ok",
+                "category": "bit_manipulation",
+                "status": "rule_unknown",
+                "submission": "",
+            },
+            {
+                "id": "cipher-keep",
+                "category": "cipher",
+                "status": "hypothesis_formed",
+                "submission": "old",
+            },
+        ],
+    )
+
+    loaded_problems = {
+        "bit-ok": Problem(
+            id="bit-ok",
+            category="bit_manipulation",
+            examples=[],
+            question="",
+            answer="1010",
+        ),
+        "cipher-keep": Problem(
+            id="cipher-keep",
+            category="cipher",
+            examples=[],
+            question="",
+            answer="abc",
+        ),
+    }
+    called_ids: list[str] = []
+
+    def bit_generator(problem: Problem) -> str:
+        called_ids.append(problem.id)
+        return "## Visible trace\n## Formula Search\n\\boxed{1010}"
+
+    def unexpected_generator(problem: Problem) -> str:
+        raise AssertionError(f"non-selected generator was called for {problem.id}")
+
+    monkeypatch.setattr(reasoning, "PROBLEMS_INDEX", problems_index)
+    monkeypatch.setattr(reasoning, "REASONING_DIR", reasoning_dir)
+    monkeypatch.setattr(reasoning, "INVESTIGATIONS_DIR", investigations_dir)
+    monkeypatch.setattr(
+        reasoning,
+        "GENERATORS",
+        {"bit_manipulation": bit_generator, "cipher": unexpected_generator},
+    )
+    monkeypatch.setattr(
+        reasoning.Problem,
+        "load_from_json",
+        classmethod(lambda cls, pid: loaded_problems[pid]),
+    )
+    monkeypatch.setattr(sys, "argv", ["reasoning.py", "--category", "bit_manipulation"])
+
+    reasoning.main()
+
+    assert called_ids == ["bit-ok"]
+    assert (reasoning_dir / "bit-ok.txt").read_text() == (
+        "## Visible trace\n## Formula Search\n\\boxed{1010}"
+    )
+    assert (reasoning_dir / "cipher-keep.txt").read_text() == "existing cipher reasoning"
+    assert _read_jsonl(problems_index) == [
+        {
+            "id": "bit-ok",
+            "category": "bit_manipulation",
+            "status": "rule_found",
+            "submission": "1010",
+        },
+        {
+            "id": "cipher-keep",
+            "category": "cipher",
+            "status": "hypothesis_formed",
+            "submission": "old",
+        },
+    ]
+
+
+def test_phase_19_category_scoped_reasoning_removes_stale_selected_files_on_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problems_index = tmp_path / "problems.jsonl"
+    reasoning_dir = tmp_path / "reasoning"
+    investigations_dir = tmp_path / "investigations"
+    reasoning_dir.mkdir()
+    (reasoning_dir / "bit-none.txt").write_text("stale none reasoning")
+    (reasoning_dir / "bit-wrong.txt").write_text("stale wrong reasoning")
+    (reasoning_dir / "cipher-keep.txt").write_text("existing cipher reasoning")
+    _write_jsonl(
+        problems_index,
+        [
+            {"id": "bit-none", "category": "bit_manipulation"},
+            {"id": "bit-wrong", "category": "bit_manipulation"},
+            {
+                "id": "cipher-keep",
+                "category": "cipher",
+                "status": "rule_found",
+                "submission": "abc",
+            },
+        ],
+    )
+    loaded_problems = {
+        "bit-none": Problem(
+            id="bit-none",
+            category="bit_manipulation",
+            examples=[],
+            question="",
+            answer="1111",
+        ),
+        "bit-wrong": Problem(
+            id="bit-wrong",
+            category="bit_manipulation",
+            examples=[],
+            question="",
+            answer="1111",
+        ),
+    }
+
+    def bit_generator(problem: Problem) -> str | None:
+        if problem.id == "bit-none":
+            return None
+        return "## Visible trace\n\\boxed{0000}"
+
+    monkeypatch.setattr(reasoning, "PROBLEMS_INDEX", problems_index)
+    monkeypatch.setattr(reasoning, "REASONING_DIR", reasoning_dir)
+    monkeypatch.setattr(reasoning, "INVESTIGATIONS_DIR", investigations_dir)
+    monkeypatch.setattr(reasoning, "GENERATORS", {"bit_manipulation": bit_generator})
+    monkeypatch.setattr(
+        reasoning.Problem,
+        "load_from_json",
+        classmethod(lambda cls, pid: loaded_problems[pid]),
+    )
+    monkeypatch.setattr(sys, "argv", ["reasoning.py", "--category", "bit_manipulation"])
+
+    reasoning.main()
+
+    assert not (reasoning_dir / "bit-none.txt").exists()
+    assert not (reasoning_dir / "bit-wrong.txt").exists()
+    assert (reasoning_dir / "cipher-keep.txt").read_text() == "existing cipher reasoning"
+    assert _read_jsonl(problems_index) == [
+        {
+            "id": "bit-none",
+            "category": "bit_manipulation",
+            "status": "rule_unknown",
+            "submission": "",
+        },
+        {
+            "id": "bit-wrong",
+            "category": "bit_manipulation",
+            "status": "rule_unknown",
+            "submission": "0000",
+        },
+        {
+            "id": "cipher-keep",
+            "category": "cipher",
+            "status": "rule_found",
+            "submission": "abc",
+        },
+    ]
+
+
 def test_required_fixture_sweep_uses_repo_problem_shape_and_clean_output() -> None:
     payloads = load_required_fixture_payloads()
 
@@ -201,3 +377,14 @@ def _artifact_snapshot() -> set[Path]:
     if not ARTIFACT_ROOT.exists():
         return set()
     return {path.relative_to(ARTIFACT_ROOT) for path in ARTIFACT_ROOT.rglob("*")}
+
+
+def _write_jsonl(path: Path, entries: list[dict[str, object]]) -> None:
+    with path.open("w") as f:
+        for entry in entries:
+            f.write(json.dumps(entry) + "\n")
+
+
+def _read_jsonl(path: Path) -> list[dict[str, object]]:
+    with path.open() as f:
+        return [json.loads(line) for line in f if line.strip()]

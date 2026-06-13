@@ -41,7 +41,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=-4,wraparound=false,inverted=false)
 infer: movement(offset=-4,wraparound=false,support=7/8)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `SHR_4(IN)`
 materialize: Col_1 := `SHR_4(IN)`
 
@@ -64,7 +64,7 @@ target: OUT
 check: inverted_movement
 read_rule: source_bits_to_target_bits(offset=+3,wraparound=true,inverted=true)
 infer: inverted_movement(offset=+3,wraparound=true,support=8/8)
-caveat_flags: [alignment_only,polarity_not_established,composition_dependent]
+caveat_flags: [support_alignment_only,support_polarity_unestablished,depends_on_later_composition]
 decision: `ROTL_3(IN)`
 materialize: Col_2 := `ROTL_3(IN)`
 
@@ -104,7 +104,7 @@ target: OUT
 check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_6..bit_0,checked_positions=visible_table_positions,fill_value=1)
 infer: inverted_movement(offset=+7,wraparound=false,support=5/8); fixed_fill(fill_region=bit_6..bit_0,fill_value=1,support=8/8)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `NOT_SHL_7(IN)`
 materialize: Col_3 := `NOT_SHL_7(IN)`
 
@@ -156,7 +156,7 @@ target: OUT
 check: XOR_invert
 read_rule: shared_checked_positions(control,source,inverted_source,OUT)
 infer: domains(operation=XOR,follow_domain=true,invert_domain=true)
-caveat_flags: [selected_positions_only,intermediate_column_not_required_to_match_output]
+caveat_flags: [extent_selected_positions_only,target_intermediate_not_output]
 decision: `XOR(Col_2,Col_3)`
 materialize: Col_4 := `XOR(Col_2,Col_3)`
 
@@ -213,7 +213,7 @@ target: OUT
 check: OR_force_one
 read_rule: shared_checked_positions(control,source,forced_output,OUT)
 infer: domains(operation=OR,follow_domain=true,force_one_domain=true)
-caveat_flags: [root_validation_resolves_operand_caveats]
+caveat_flags: [root_validation_resolves_prior_caveats]
 decision: `OR(Col_1,Col_4)`
 materialize: Col_5 := `OR(Col_1,Col_4)`
 

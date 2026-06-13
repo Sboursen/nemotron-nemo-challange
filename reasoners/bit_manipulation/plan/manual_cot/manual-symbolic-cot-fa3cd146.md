@@ -44,7 +44,7 @@ target: OUT
 check: inverted_movement
 read_rule: source_bits_to_target_bits(offset=-4,wraparound=true,inverted=true)
 infer: inverted_movement(offset=-4,wraparound=true,support=6/8)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `NOT_ROTL_4(IN)`
 materialize: Col_1 := `NOT_ROTL_4(IN)`
 
@@ -69,7 +69,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=+1,wraparound=true,inverted=false)
 infer: movement(offset=+1,wraparound=true,support=6/8)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `ROTL_1(IN)`
 materialize: Col_2 := `ROTL_1(IN)`
 
@@ -92,7 +92,7 @@ evidence: fixed_fill(operation=NOT_SHR_3(IN),fill_region=bit_7..bit_5,fill_value
 source: IN
 target: OUT
 check: fixed_fill
-read_rule: fixed_region_to_checked_positions(fill_region=bit_7..bit_5,checked_positions=selected_positions_only,fill_value=1)
+read_rule: fixed_region_to_checked_positions(fill_region=bit_7..bit_5,checked_positions=extent_selected_positions_only,fill_value=1)
 
 evidence: subcheck(fixed_fill,checked_positions=bit_7)
 
@@ -115,7 +115,7 @@ read_rule: source_bits_to_target_bits(offset=-3,wraparound=false,inverted=true)
 
 evidence: subcheck(inverted_movement,checked_positions=bit_0)
 infer: fixed_fill(fill_region=bit_7..bit_5,fill_value=1,support=5/8); inverted_movement(offset=-3,wraparound=false,support=4/8)
-caveat_flags: [weak_support,partial_support,row_mismatch,selected_positions_only,composition_dependent]
+caveat_flags: [support_weak,support_partial,support_row_mismatch,extent_selected_positions_only,depends_on_later_composition]
 decision: `NOT_SHR_3(IN)`
 materialize: Col_3 := `NOT_SHR_3(IN)`
 
@@ -157,11 +157,11 @@ evidence: fixed_fill(operation=SHL_1(IN),fill_region=bit_0,fill_value=0,matches=
 source: IN
 target: OUT
 check: fixed_fill
-read_rule: fixed_region_to_checked_positions(fill_region=bit_0,checked_positions=selected_positions_only,fill_value=0)
+read_rule: fixed_region_to_checked_positions(fill_region=bit_0,checked_positions=extent_selected_positions_only,fill_value=0)
 
 evidence: subcheck(fixed_fill,checked_positions=bit_0)
 infer: movement(offset=+1,wraparound=false,support=5/8); fixed_fill(fill_region=bit_0,fill_value=0,support=2/8)
-caveat_flags: [partial_support,row_mismatch,selected_positions_only,composition_masked_fixed_fill,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_selected_positions_only,fixed_fill_masked_by_composition,depends_on_later_composition]
 decision: `SHL_1(IN)`
 materialize: Col_4 := `SHL_1(IN)`
 
@@ -184,7 +184,7 @@ evidence: fixed_fill(operation=SHR_3(IN),fill_region=bit_7..bit_5,fill_value=0,m
 source: IN
 target: OUT
 check: fixed_fill
-read_rule: fixed_region_to_checked_positions(fill_region=bit_7..bit_5,checked_positions=selected_positions_only,fill_value=0)
+read_rule: fixed_region_to_checked_positions(fill_region=bit_7..bit_5,checked_positions=extent_selected_positions_only,fill_value=0)
 
 evidence: subcheck(fixed_fill,checked_positions=bit_5)
 
@@ -207,7 +207,7 @@ read_rule: source_bits_to_target_bits(offset=-3,wraparound=false,inverted=false)
 
 evidence: subcheck(movement,checked_positions=bit_3)
 infer: fixed_fill(fill_region=bit_7..bit_5,fill_value=0,support=7/8); movement(offset=-3,wraparound=false,support=6/8)
-caveat_flags: [partial_support,row_mismatch,selected_positions_only,composition_dependent]
+caveat_flags: [support_partial,support_row_mismatch,extent_selected_positions_only,depends_on_later_composition]
 decision: `SHR_3(IN)`
 materialize: Col_5 := `SHR_3(IN)`
 
@@ -244,7 +244,7 @@ evidence: domain(operation=OR,control=Col_3,condition=0,result=follows,source=Co
 source: Col_2,Col_3
 target: OUT
 check: OR_follow
-read_rule: shared_checked_positions(control,source,expected_output,OUT); selected_positions_only
+read_rule: shared_checked_positions(control,source,expected_output,OUT); extent_selected_positions_only
 
 evidence: domain_group(OR_follow)
 
@@ -262,12 +262,12 @@ evidence: domain(operation=OR,control=Col_3,condition=1,result=forced_to_1,targe
 source: Col_2,Col_3
 target: OUT
 check: OR_force_one
-read_rule: shared_checked_positions(control,source,forced_output,OUT); selected_positions_only
+read_rule: shared_checked_positions(control,source,forced_output,OUT); extent_selected_positions_only
 
 evidence: domain_group(OR_force_one)
 
 infer: domains(operation=OR,follow_domain=true,force_one_domain=true)
-caveat_flags: [selected_positions_only,intermediate_column_not_required_to_match_output]
+caveat_flags: [extent_selected_positions_only,target_intermediate_not_output]
 decision: `OR(Col_2,Col_3)`
 materialize: Col_6 := `OR(Col_2,Col_3)`
 
@@ -290,7 +290,7 @@ evidence: domain(operation=XOR,control=Col_5,condition=0,result=follows,source=C
 source: Col_4,Col_5
 target: OUT
 check: XOR_follow
-read_rule: shared_checked_positions(control,source,expected_output,OUT); selected_positions_only
+read_rule: shared_checked_positions(control,source,expected_output,OUT); extent_selected_positions_only
 
 evidence: domain_group(XOR_follow)
 
@@ -309,12 +309,12 @@ evidence: domain(operation=XOR,control=Col_5,condition=1,result=inverts,source=C
 source: Col_4,Col_5
 target: OUT
 check: XOR_invert
-read_rule: shared_checked_positions(control,source,inverted_source,OUT); selected_positions_only
+read_rule: shared_checked_positions(control,source,inverted_source,OUT); extent_selected_positions_only
 
 evidence: domain_group(XOR_invert)
 
 infer: domains(operation=XOR,follow_domain=true,invert_domain=true)
-caveat_flags: [selected_positions_only,intermediate_column_not_required_to_match_output]
+caveat_flags: [extent_selected_positions_only,target_intermediate_not_output]
 decision: `XOR(Col_4,Col_5)`
 materialize: Col_7 := `XOR(Col_4,Col_5)`
 
@@ -355,12 +355,12 @@ evidence: domain(operation=AND,control=Col_6,condition=1,result=follows,source=C
 source: Col_1,Col_6
 target: OUT
 check: AND_follow
-read_rule: shared_checked_positions(control,source,expected_output,OUT); selected_positions_only
+read_rule: shared_checked_positions(control,source,expected_output,OUT); extent_selected_positions_only
 
 evidence: domain_group(AND_follow)
 
 infer: domains(operation=AND,force_zero_domain=false,follow_domain=true)
-caveat_flags: [selected_positions_only,intermediate_column_not_required_to_match_output,missing_force_zero_domain]
+caveat_flags: [extent_selected_positions_only,target_intermediate_not_output,missing_force_zero_domain]
 decision: `AND(Col_1,Col_6)`
 materialize: Col_8 := `AND(Col_1,Col_6)`
 
@@ -401,7 +401,7 @@ target: OUT
 check: XOR_full_width_root_validation
 read_rule: shared_checked_positions(bit_7..bit_0,Col_7,Col_8,expected_output,OUT)
 infer: root(operation=XOR,support=8/8)
-caveat_flags: [root_validation_resolves_operand_caveats]
+caveat_flags: [root_validation_resolves_prior_caveats]
 decision: `XOR(Col_7,Col_8)`
 materialize: Col_9 := `XOR(Col_7,Col_8)`
 

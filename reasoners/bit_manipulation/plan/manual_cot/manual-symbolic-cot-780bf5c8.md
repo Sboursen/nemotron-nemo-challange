@@ -61,7 +61,7 @@ target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=-7,wraparound=false,inverted=false)
 infer: fixed_fill(fill_region=bit_7..bit_1,fill_value=0,support=8/8); movement(offset=-7,wraparound=false,support=5/8)
-caveat_flags: [partial_support,row_mismatch,composition_dependent,not_standalone_output_proof]
+caveat_flags: [support_partial,support_row_mismatch,depends_on_later_composition,requires_later_output_validation]
 decision: `SHR_7(IN)`
 materialize: Col_1 := `SHR_7(IN)`
 
@@ -84,7 +84,7 @@ target: OUT
 check: inverted_movement
 read_rule: source_bits_to_target_bits(offset=0,wraparound=false,inverted=true)
 infer: inverted_movement(offset=0,wraparound=false,support=6/8)
-caveat_flags: [partial_support,row_mismatch,composition_dependent,not_standalone_output_proof]
+caveat_flags: [support_partial,support_row_mismatch,depends_on_later_composition,requires_later_output_validation]
 decision: `NOT(IN)`
 materialize: Col_2 := `NOT(IN)`
 
@@ -143,7 +143,7 @@ check: AND_follow
 read_rule: shared_checked_positions(control,source,expected_output,OUT)
 
 infer: domains(operation=AND,force_zero_domain=true,follow_domain=true)
-caveat_flags: [root_validation_resolves_operand_caveats]
+caveat_flags: [root_validation_resolves_prior_caveats]
 decision: `AND(Col_1,Col_2)`
 materialize: Col_3 := `AND(Col_1,Col_2)`
 

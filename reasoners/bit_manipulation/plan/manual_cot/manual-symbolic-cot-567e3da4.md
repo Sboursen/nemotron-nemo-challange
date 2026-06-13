@@ -28,22 +28,22 @@ policy: OUT_check_only; OUT_not_operation_source
 | row | source IN positions | checked OUT positions | IN bits | OUT bits | status |
 | --- | --- | --- | --- | --- | --- |
 | Row_1 | b3..b0,b7..b4 | b7..b0 | 0001 / 0011 | 0001 / 0011 | match |
-| Row_2 | b3..b0,b7..b4 | b7..b0 | 1001 / 0000 | 0001 / 0000 | mismatch |
+| Row_2 | b3..b0,b7..b4 | b7..b0 | 1001 / 0000 | 0001 / 0000 | strong |
 | Row_3 | b3..b0,b7..b4 | b7..b0 | 0110 / 0101 | 0110 / 0101 | match |
 | Row_4 | b3..b0,b7..b4 | b7..b0 | 0001 / 0101 | 0001 / 0101 | match |
 | Row_5 | b3..b0,b7..b4 | b7..b0 | 0100 / 0111 | 0100 / 0111 | match |
 | Row_6 | b3..b0,b7..b4 | b7..b0 | 0110 / 1010 | 0110 / 1010 | match |
 | Row_7 | b3..b0,b7..b4 | b7..b0 | 1000 / 1011 | 1000 / 1011 | match |
 | Row_8 | b3..b0,b7..b4 | b7..b0 | 0100 / 0110 | 0100 / 0110 | match |
-| Row_9 | b3..b0,b7..b4 | b7..b0 | 1011 / 0101 | 0011 / 0101 | mismatch |
+| Row_9 | b3..b0,b7..b4 | b7..b0 | 1011 / 0101 | 0011 / 0101 | strong |
 
-evidence: movement(source=IN,source_bits=(bit_3..bit_0,bit_7..bit_4),target=OUT,target_bits=bit_7..bit_0,matches=7/9)
+evidence: movement(source=IN,source_bits=(bit_3..bit_0,bit_7..bit_4),target=OUT,target_bits=bit_7..bit_0,matches=70/72)
 source: IN
 target: OUT
 check: movement
 read_rule: source_bits_to_target_bits(offset=+4,wraparound=true,inverted=false)
-infer: movement(offset=+4,wraparound=true,support=7/9)
-caveat_flags: [partial_support,row_mismatch,visible_positions_only,composition_dependent]
+infer: movement(offset=+4,wraparound=true,support=70/72)
+caveat_flags: [support_row_mismatch,extent_visible_positions_only,depends_on_later_composition]
 decision: `ROTL_4(IN)`
 materialize: Col_1 := `ROTL_4(IN)`
 
@@ -69,24 +69,23 @@ read_rule: source_bits_to_target_bits(offset=+7,wraparound=false,inverted=true)
 
 | row | fixed-effect region | checked bit positions | expected fill bits | OUT bits | status |
 | --- | --- | --- | --- | --- | --- |
-| Row_1 | NOT_SHL_7 low fill | b6..b4,b1..b0 | 111 / 11 | 001 / 11 | mismatch |
-| Row_2 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0010000 | mismatch |
-| Row_3 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1100101 | mismatch |
-| Row_4 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0010101 | mismatch |
-| Row_5 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1000111 | mismatch |
-| Row_6 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1101010 | mismatch |
-| Row_7 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0001011 | mismatch |
-| Row_8 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1000110 | mismatch |
-| Row_9 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0110101 | mismatch |
+| Row_1 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0010011 | partial |
+| Row_2 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0010000 | weak |
+| Row_3 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1100101 | partial |
+| Row_4 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0010101 | partial |
+| Row_5 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1000111 | partial |
+| Row_6 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1101010 | partial |
+| Row_7 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0001011 | partial |
+| Row_8 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 1000110 | partial |
+| Row_9 | NOT_SHL_7 low fill | b6..b0 | 1111111 | 0110101 | partial |
 
-evidence: fixed_fill(operation=NOT_SHL_7(IN),fill_region=bit_6..bit_0,fill_value=1,matches=0/9)
+evidence: fixed_fill(operation=NOT_SHL_7(IN),fill_region=bit_6..bit_0,fill_value=1,matches=29/63)
 source: IN
 target: OUT
 check: fixed_fill
 read_rule: fixed_region_to_checked_positions(fill_region=bit_6..bit_0,checked_positions=visible_table_positions,fill_value=1)
-
-infer: inverted_movement(offset=+7,wraparound=false,support=5/9); fixed_fill(fill_region=bit_6..bit_0,fill_value=1,support=0/9)
-caveat_flags: [weak_support,row_mismatch,composition_masked_fixed_fill,not_standalone_output_proof]
+infer: inverted_movement(offset=+7,wraparound=false,support=5/9); fixed_fill(fill_region=bit_6..bit_0,fill_value=1,support=29/63)
+caveat_flags: [support_partial,support_row_mismatch,fixed_fill_masked_by_composition,requires_later_output_validation,depends_on_later_composition]
 decision: `NOT_SHL_7(IN)`
 materialize: Col_2 := `NOT_SHL_7(IN)`
 
@@ -105,12 +104,11 @@ materialize: support_rows(Col_1,Col_2)
 | Row_7 | 10001011 | 11111111 |
 | Row_8 | 01000110 | 11111111 |
 | Row_9 | 10110101 | 01111111 |
-
 ### Step_2
 visible: IN,OUT,query_input,Col_1,Col_2
 sources: Col_1,Col_2
-
 policy: OUT_check_only; OUT_not_operation_source
+
 
 | row | checked bit positions | Col_2 = `NOT_SHL_7(IN)` bits | Col_1 = `ROTL_4(IN)` bits | forced OUT bits | OUT bits | status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -160,11 +158,9 @@ validate: support_rows(Col_3,OUT)
 | Row_7 | 10001011 | 10001011 | match |
 | Row_8 | 01000110 | 01000110 | match |
 | Row_9 | 00110101 | 00110101 | match |
-
 validate: root(Col_3,OUT)=all_match
 
 ## Found formula
-
 Col_1 = `ROTL_4(IN)`
 Col_2 = `NOT_SHL_7(IN)`
 Col_3 = `AND(Col_1,Col_2)`
@@ -174,7 +170,6 @@ Full formula:
 `AND(ROTL_4(IN),NOT_SHL_7(IN))`
 
 ## Formula replay
-
 replay: query_input=01001000
 
 | column | expression | calculation | value |
@@ -184,5 +179,4 @@ replay: query_input=01001000
 | Col_3 | `AND(Col_1,Col_2)` | `AND(10000100,11111111)` | `10000100` |
 
 ## Boxed answer
-
 \boxed{10000100}

@@ -295,7 +295,7 @@ def test_01e395d0_rendered_cot_uses_compact_public_evidence() -> None:
     assert "Col_1 = `SHR_4(IN)`" in step_1
     assert "Col_2 = `ROTL_3(IN)`" in step_1
     assert "Col_3 = `NOT_SHL_7(IN)`" in step_1
-    assert "OUT is check data only, not an operation source." in rendered
+    assert "OUT_not_operation_source" in rendered
     for forbidden in (
         "### Visible Observations From Visible Trace",
         "Candidate 1",
@@ -325,21 +325,21 @@ def test_01e395d0_rendered_cot_has_compact_composition_tables() -> None:
     step_2 = rendered[rendered.index("### Step_2") : rendered.index("### Step_3")]
     step_3 = rendered[rendered.index("### Step_3") : rendered.index("## Found formula")]
 
-    assert "Rule: XOR follow domain" in step_2
-    assert "Rule: XOR invert domain" in step_2
+    assert "check: XOR_follow" in step_2
+    assert "check: XOR_invert" in step_2
     assert (
         "| Row_2 | b7..b0 | 11111111 | 01100001 | 10011110 | 10011110 | match |"
         in step_2
     )
     assert "| row | Col_4 = `XOR(Col_2,Col_3)` full value |" in step_2
     assert "OUT full value" not in step_2
-    assert "Rule: OR follow domain" in step_3
-    assert "Rule: OR force-one domain" in step_3
+    assert "check: OR_follow" in step_3
+    assert "check: OR_force_one" in step_3
     assert (
         "| row | Col_5 = `OR(Col_1,Col_4)` full value | OUT full value | status |"
         in step_3
     )
-    assert "Root check: Col_5 matches OUT on all support rows." in step_3
+    assert "validate: root(Col_5,OUT)=all_match" in step_3
     assert "## Composition observations" not in rendered
 
 
